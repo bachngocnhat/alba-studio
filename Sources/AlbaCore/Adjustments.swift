@@ -181,6 +181,16 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var crop = CropSettings()
     public var frame = FrameSettings()
     public var balance: BalanceMark?
+    private var skinAmount: Double?
+    private var healing: [Spot]?
+    public var spots: [Spot] {
+        get { healing ?? [] }
+        set { healing = newValue.isEmpty ? nil : newValue }
+    }
+    public var skin: Double {
+        get { skinAmount ?? 0 }
+        set { skinAmount = newValue > 0 ? newValue : nil }
+    }
     public init() {}
 
     public mutating func apply(_ w: WhiteBalance, automatic: Bool) {
@@ -201,6 +211,7 @@ public struct PhotoAnalysis: Codable, Equatable, Sendable {
     public var auto = Adjustments()
     public var detectedAngle: Double?
     public var levelConfident = false
+    public var faces: [FaceMark]?
     public init() {}
 
     public func angle(for settings: EditSettings) -> Double {

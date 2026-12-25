@@ -48,6 +48,7 @@ final class LiveEngine {
     private var bases: [(key: String, image: CIImage)] = []
     private var region: (url: URL, rect: CGRect, image: CIImage)?
     private var regionBusy = false
+    private var healed: [(base: CIImage, spots: [Spot], image: CIImage)] = []
     private var full: (url: URL, image: CIImage)?
     private var histogramTime = Date.distantPast
     private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -135,7 +136,7 @@ final class LiveEngine {
             onReport?(channel, LiveReport(photo: frame.photo, failed: true))
             return
         }
-        let developed = renderer.develop(base, frame.request, fast: frame.fast)
+        let developed = develop(base, frame.request, fast: frame.fast)
         for target in targets {
             lock.lock()
             let layer = layers[target], inset = insets[target] ?? 0
@@ -207,13 +208,31 @@ final class LiveEngine {
         }
     }
 
+    private func develop(_ base: CIImage, _ request: RenderRequest, size: CGSize? = nil, fast: Bool = false) -> CIImage {
+        let spots = request.settings.spots
+        guard !spots.isEmpty else { return renderer.develop(base, request, size: size, fast: fast) }
+        var clean = request
+        clean.settings.spots = []
+        if let hit = healed.first(where: { $0.base === base && $0.spots == spots }) { return renderer.develop(hit.image, clean, size: size, fast: fast) }
+        let near = healed.filter { $0.base === base && $0.spots.count < spots.count && Array(spots.prefix($0.spots.count)) == $0.spots }.max { $0.spots.count < $1.spots.count }
+        var image = near?.image ?? base
+        for start in stride(from: near?.spots.count ?? 0, to: spots.count, by: 4) {
+            let part = Array(spots[start..<min(start + 4, spots.count)])
+            guard let next = texture(renderer.healed(base, part, size: size, onto: image), base.extent.integral) else { return renderer.develop(base, request, size: size, fast: fast) }
+            image = next
+        }
+        healed.append((base, spots, image))
+        if healed.count > 3 { healed.removeFirst() }
+        return renderer.develop(image, clean, size: size, fast: fast)
+    }
+
     private func compose(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ inset: CGFloat, _ target: LiveChannel, _ report: inout LiveReport) -> CIImage {
         if target == .main && frame.original && frame.actualSize {
             var before = frame
             before.request = frame.request.untouched
             before.original = false
             before.clipping = false
-            return single(before, base, renderer.develop(base, before.request, fast: frame.fast), size, inset, target, &report)
+            return single(before, base, develop(base, before.request, fast: frame.fast), size, inset, target, &report)
         }
         guard target == .main, frame.compare != .off, !frame.original else { return single(frame, base, developed, size, inset, target, &report) }
         var before = frame
@@ -221,7 +240,7 @@ final class LiveEngine {
         before.clipping = false
         var other = report
         if frame.compare == .split {
-            let plain = renderer.develop(base, before.request, fast: frame.fast)
+            let plain = develop(base, before.request, fast: frame.fast)
             let old = single(before, base, plain, size, inset, target, &other)
             let new = single(frame, base, developed, size, inset, target, &report)
             report.sharp = report.sharp && other.sharp
@@ -231,7 +250,7 @@ final class LiveEngine {
         }
         let pane = CompareLayout.pane(size), shift = size.width - pane.width
         before.original = !frame.actualSize
-        let plain = before.original ? base : renderer.develop(base, before.request, fast: frame.fast)
+        let plain = before.original ? base : develop(base, before.request, fast: frame.fast)
         let area = CGRect(origin: .zero, size: pane)
         let old = single(before, base, plain, pane, inset, target, &other).cropped(to: area)
         let new = single(frame, base, developed, pane, inset, target, &report).cropped(to: area)
@@ -275,12 +294,13 @@ final class LiveEngine {
         let moved = CGAffineTransform(translationX: -view.minX, y: -view.minY).concatenating(CGAffineTransform(scaleX: z, y: z))
         let enough = base.extent.width >= fullSize.width * min(z, 1) * 0.98
         if !seen.isNull && !enough {
-            let need = (frame.original ? seen : seen.applying(g.transform.inverted())).insetBy(dx: -max(fullSize.width, fullSize.height) * 0.012, dy: -max(fullSize.width, fullSize.height) * 0.012).intersection(bounds)
+            let margin = max(fullSize.width, fullSize.height) * max(0.012, frame.request.settings.spots.map(\.reach).max() ?? 0)
+            let need = (frame.original ? seen : seen.applying(g.transform.inverted())).insetBy(dx: -margin, dy: -margin).intersection(bounds)
             lock.lock()
             let ready = region.flatMap { $0.url == frame.url && $0.rect.contains(need) ? $0.image : nil }
             lock.unlock()
             if let ready {
-                let sharp = frame.original ? ready : renderer.develop(ready, frame.request, size: fullSize, fast: frame.fast)
+                let sharp = frame.original ? ready : develop(ready, frame.request, size: fullSize, fast: frame.fast)
                 return finish(frame, ready, sharp, .main).transformed(by: moved, highQualityDownsample: z < 1)
             }
             loadRegion(source, frame.url, need.insetBy(dx: -size.width * 0.35, dy: -size.height * 0.35).intersection(bounds).integral)
@@ -349,6 +369,13 @@ final class PhotoCanvas: NSView {
     private let grid = CAShapeLayer()
     private let divider = CAShapeLayer()
     private var movingSplit = false
+    struct Mark: Equatable {
+        var center: CGPoint
+        var radius: CGFloat
+    }
+    private let circles = CAShapeLayer()
+    var marks: [Mark] = [] { didSet { if marks != oldValue { updateCircles() } } }
+    var brush: CGFloat = 0 { didSet { if brush != oldValue { window?.invalidateCursorRects(for: self) } } }
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
     private(set) var imageRect = CGRect.zero
     private(set) var contentSize = CGSize.zero
@@ -360,6 +387,7 @@ final class PhotoCanvas: NSView {
     var split: CGFloat = 0.5 { didSet { if split != oldValue { updateDivider() } } }
     var picking = false { didSet { if picking != oldValue { window?.invalidateCursorRects(for: self) } } }
     var onPick: ((CGPoint) -> Void)?
+    var onBrush: ((CGFloat) -> Void)?
     var onSplit: ((CGFloat, Bool) -> Void)?
     var onPan: ((CGPoint) -> Void)?
     var onDrag: ((CGSize, Bool) -> Void)?
@@ -385,6 +413,41 @@ final class PhotoCanvas: NSView {
         divider.shadowOffset = .zero
         divider.isHidden = true
         layer?.addSublayer(divider)
+        circles.fillColor = nil
+        circles.strokeColor = NSColor.white.withAlphaComponent(0.85).cgColor
+        circles.lineWidth = 1
+        circles.shadowOpacity = 0.7
+        circles.shadowRadius = 0.8
+        circles.shadowOffset = .zero
+        layer?.addSublayer(circles)
+    }
+
+    private func updateCircles() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let p = CGMutablePath()
+        for m in marks {
+            let r = max(m.radius * imageRect.width / scale, 3)
+            p.addEllipse(in: CGRect(x: (imageRect.minX + m.center.x * imageRect.width) / scale - r, y: (imageRect.minY + m.center.y * imageRect.height) / scale - r, width: r * 2, height: r * 2))
+        }
+        circles.contentsScale = scale
+        circles.path = p
+    }
+
+    private var brushCursor: NSCursor {
+        let r = min(max(brush * imageRect.width / scale, 3), 120), side = ceil(r * 2 + 4)
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let path = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            NSColor.black.withAlphaComponent(0.6).setStroke()
+            path.lineWidth = 2.5
+            path.stroke()
+            NSColor.white.setStroke()
+            path.lineWidth = 1.2
+            path.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: side / 2, y: side / 2))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -435,6 +498,7 @@ final class PhotoCanvas: NSView {
         imageRect = r.imageRect
         updateGrid()
         updateDivider()
+        updateCircles()
     }
 
     private var dividerX: CGFloat { CompareLayout.line(imageRect, in: metal.drawableSize, at: split) / scale }
@@ -463,7 +527,7 @@ final class PhotoCanvas: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if picking { return addCursorRect(bounds, cursor: .crosshair) }
+        if picking { return addCursorRect(bounds, cursor: brush > 0 ? brushCursor : .crosshair) }
         if compare == .split { addCursorRect(NSRect(x: dividerX - 14, y: 0, width: 28, height: bounds.height), cursor: .resizeLeftRight) }
     }
 
@@ -522,6 +586,10 @@ final class PhotoCanvas: NSView {
         if event.modifierFlags.contains(.command) {
             let precise = event.hasPreciseScrollingDeltas
             let d = event.scrollingDeltaY * (!precise && event.isDirectionInvertedFromDevice ? -1 : 1)
+            if picking && brush > 0 {
+                if d != 0 { onBrush?(min(max(d * (precise ? 0.4 : 4), -12), 12)) }
+                return
+            }
             if d != 0 { zoom(exp(min(max(d * (precise ? 0.006 : 0.12), -0.5), 0.5)), event) }
             return
         }
@@ -532,9 +600,7 @@ final class PhotoCanvas: NSView {
 
     override func mouseDown(with event: NSEvent) {
         if picking {
-            guard imageRect.width > 1, imageRect.height > 1 else { return }
-            let p = convert(event.locationInWindow, from: nil)
-            onPick?(CGPoint(x: (p.x * scale - imageRect.minX) / imageRect.width, y: (p.y * scale - imageRect.minY) / imageRect.height))
+            if brush > 0 { dragStart = event.locationInWindow } else { pick(event) }
             return
         }
         movingSplit = nearDivider(event)
@@ -543,6 +609,12 @@ final class PhotoCanvas: NSView {
             return
         }
         dragStart = event.locationInWindow
+    }
+
+    private func pick(_ event: NSEvent) {
+        guard imageRect.width > 1, imageRect.height > 1 else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        onPick?(CGPoint(x: (p.x * scale - imageRect.minX) / imageRect.width, y: (p.y * scale - imageRect.minY) / imageRect.height))
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -556,6 +628,11 @@ final class PhotoCanvas: NSView {
         if movingSplit {
             movingSplit = false
             if event.clickCount < 2 { onSplit?(split, true) }
+            return
+        }
+        if picking && brush > 0 {
+            if let s = dragStart, hypot(event.locationInWindow.x - s.x, event.locationInWindow.y - s.y) < 4 { pick(event) }
+            dragStart = nil
             return
         }
         dragStart = nil

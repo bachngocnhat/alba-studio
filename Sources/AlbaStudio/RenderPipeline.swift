@@ -14,7 +14,7 @@ final class RenderPipeline {
         work.qualityOfService = .userInitiated
     }
 
-    private func small(_ url: URL) throws -> CIImage {
+    func small(_ url: URL) throws -> CIImage {
         lock.lock()
         let hit = smalls[url.path]
         lock.unlock()

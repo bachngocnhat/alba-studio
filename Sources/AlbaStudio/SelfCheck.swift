@@ -15,6 +15,14 @@ enum SelfCheck {
             Task { await onlyExport(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
         }
+        if env["ALBA_CHECK_ONLY"] == "looks" {
+            Task { await onlyLooks(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
+        if env["ALBA_CHECK_ONLY"] == "spots" {
+            Task { await onlySpots(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "panels" {
             Task { await onlyPanels(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -313,6 +321,193 @@ enum SelfCheck {
         m.setExportFolder(m.session.exports)
         expect("choosing the default clears it", m.exportFolder == nil && AppModel().exportFolder == nil)
         m.exportFolder = kept
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
+    private static func onlyLooks(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let window = NSApp.windows.first { $0.canBecomeMain }
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        m.importFiles(files)
+        await until("photos added", 20) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        guard let face = m.session.photos.first(where: { $0.analysis?.faces?.isEmpty == false }), let plain = m.session.photos.first(where: { $0.analysis?.faces?.isEmpty == true }) else { return print("FAIL need one portrait and one plain photo") }
+        func show(_ id: UUID) { m.grid = false; m.focus = id; m.selection = [id]; m.refresh() }
+        func snap(_ name: String) async { await wait(0.6); shot(window, out.appendingPathComponent(name + ".png")) }
+        let all = m.presets.count + 1
+        show(face.id)
+        expect("no previews outside the preset panel", m.previews.images.isEmpty)
+        m.tool = .preset
+        await until("previews for a portrait") { m.previews.images.count == all }
+        let first = m.previews.images[PresetPreviews.none]
+        await snap("1-presets-portrait")
+        m.choosePreset(m.presets[0].id)
+        await wait(0.6)
+        expect("choosing a preset keeps the previews", m.previews.images[PresetPreviews.none] === first)
+        m.choosePreset(nil)
+        m.edit("darker") { $0.manual.exposure = -1.5 }
+        await until("previews follow edits") { m.previews.images[PresetPreviews.none] !== first }
+        await wait(1)
+        m.edit("darker") { $0.manual.exposure = 0 }
+        show(plain.id)
+        await until("previews for the next photo") { m.previews.images.count == all }
+        await snap("2-presets-plain")
+        m.tool = .effects
+        await snap("3-effects-no-face")
+        show(face.id)
+        func pixels() async -> CGImage? {
+            await wait(0.4)
+            m.engine.capturing = true
+            m.engine.redraw(.main)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[.main]
+        }
+        func bytes(_ i: CGImage?) -> [UInt8] { (i?.dataProvider?.data as Data?).map([UInt8].init) ?? [] }
+        let before = bytes(await pixels())
+        print("     pixels \(before.count) window visible \(window?.occlusionState.contains(.visible) == true) frame \(m.hasFrame)")
+        expect("picture was captured", !before.isEmpty)
+        var last = 0.0
+        for level in [30.0, 60, 90] {
+            m.edit("skin level \(level)") { $0.skin = level }
+            let now = bytes(await pixels())
+            let change = zip(before, now).reduce(0.0) { $0 + abs(Double($1.0) - Double($1.1)) }
+            let touched = Double(zip(before, now).filter { $0 != $1 }.count) / Double(max(before.count, 1))
+            print(String(format: "     level %.0f change %.0f touched %.3f", level, change, touched))
+            expect("level \(Int(level)) is stronger and stays on the face", change > last * 1.15 && touched > 0.005 && touched < 0.4)
+            last = change
+        }
+        for theme in [Theme.dark, .light] { m.theme = theme; await snap("4-effects-\(theme.rawValue)") }
+        m.chooseSkin(90)
+        expect("choosing the same level again turns it off", m.settings.skin == 0)
+        expect("off restores the photo", bytes(await pixels()) == before)
+        m.save()
+        if var old = try? Session.load(m.session.folderURL), let i = old.photos.firstIndex(where: { $0.id == face.id }) {
+            old.photos[i].analysis?.faces = nil
+            old.photos[i].analysis?.auto.exposure = 0.77
+            try? old.save()
+            m.openSession(old.folderURL)
+            await until("older sessions find faces later") { m.session.photos.first { $0.id == face.id }?.analysis?.faces?.isEmpty == false }
+            expect("older sessions keep their Auto values", m.session.photos.first { $0.id == face.id }?.analysis?.auto.exposure == 0.77)
+        } else { print("FAIL could not reload") }
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
+    private static func onlySpots(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let window = NSApp.windows.first { $0.canBecomeMain }
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        m.importFiles(files)
+        await until("photos added", 20) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        guard let face = m.session.photos.first(where: { $0.analysis?.faces?.isEmpty == false }), let other = m.session.photos.first(where: { $0.id != face.id }), let f = face.analysis?.faces?.first else { return print("FAIL need two photos, one with a face") }
+        m.grid = false
+        m.tool = .effects
+        m.focus = face.id
+        m.selection = [face.id, other.id]
+        m.refresh()
+        await until("photo shown") { m.hasFrame }
+        func pixels() async -> CGImage? {
+            await wait(0.25)
+            m.engine.capturing = true
+            m.engine.redraw(.main)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[.main]
+        }
+        func bytes(_ i: CGImage?) -> [UInt8] { (i?.dataProvider?.data as Data?).map([UInt8].init) ?? [] }
+        func changed(_ a: [UInt8], _ b: [UInt8]) -> Double { Double(zip(a, b).filter { $0 != $1 }.count) / Double(max(a.count, 1)) }
+        guard let content = window?.contentView else { return print("FAIL no window") }
+        func press(_ x: Double, _ y: Double, move: CGFloat = 0) {
+            let c = m.canvas, r = c.imageRect, k = window?.backingScaleFactor ?? 1
+            let p = c.convert(NSPoint(x: (r.minX + r.width * x) / k, y: (r.minY + r.height * y) / k), to: nil)
+            func event(_ t: NSEvent.EventType, _ p: NSPoint) -> NSEvent { NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: 0, windowNumber: window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+            c.mouseDown(with: event(.leftMouseDown, p))
+            c.mouseUp(with: event(.leftMouseUp, NSPoint(x: p.x + move, y: p.y)))
+        }
+        _ = content
+        let clean = bytes(await pixels())
+        expect("picture was captured", !clean.isEmpty)
+        press(0.5, 0.5)
+        expect("clicks do nothing while the tool is off", m.settings.spots.isEmpty)
+        m.toggleSpotting()
+        m.selection = [face.id, other.id]
+        let x = f.center.x - 0.03, y = f.center.y - 0.03
+        press(x, y)
+        await until("click removes a spot", 3) { m.settings.spots.count == 1 }
+        let one = bytes(await pixels()), share = changed(clean, one)
+        print(String(format: "     changed %.4f", share))
+        expect("only a small area changes", share > 0 && share < 0.02)
+        expect("other selected photos are untouched", m.session.photos.first { $0.id == other.id }?.settings.spots.isEmpty == true)
+        expect("circle is on the clicked place", m.canvas.marks.count == 1 && hypot(m.canvas.marks[0].center.x - x, m.canvas.marks[0].center.y - y) < 0.002)
+        await wait(0.3)
+        shot(window, out.appendingPathComponent("1-on.png"))
+        press(x, y)
+        expect("clicking the circle again removes it", m.settings.spots.isEmpty)
+        expect("photo is exactly as before", bytes(await pixels()) == clean)
+        func roll(_ lines: Int32, _ flags: CGEventFlags) {
+            guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0) else { return }
+            e.flags = flags
+            NSEvent(cgEvent: e).map { m.canvas.scrollWheel(with: $0) }
+        }
+        let size = m.spotSize, brush = m.canvas.brush
+        roll(3, .maskCommand)
+        let changed1 = m.spotSize, brush1 = m.canvas.brush
+        roll(-3, .maskCommand)
+        roll(-3, .maskCommand)
+        print("     size \(size) -> \(changed1) -> \(m.spotSize)")
+        expect("command and scroll changes the circle both ways", changed1 != size && brush1 != brush && (m.spotSize - size) * (changed1 - size) < 0 && !m.actualSize)
+        m.spotSize = 50
+        press(x, y, move: 30)
+        await wait(0.3)
+        expect("dragging does not add a spot", m.settings.spots.isEmpty)
+        var slowest = 0.0
+        for i in 0..<24 {
+            let angle = Double(i) * 0.9, r = 0.012 * Double(i % 6 + 1)
+            let before = m.settings.spots.count, start = Date()
+            press(f.center.x + cos(angle) * r, f.center.y + sin(angle) * r)
+            while m.settings.spots.count == before && Date().timeIntervalSince(start) < 1 { await wait(0.005) }
+            m.engine.sync()
+            slowest = max(slowest, Date().timeIntervalSince(start))
+        }
+        print(String(format: "     %d spots, slowest click %.3fs", m.settings.spots.count, slowest))
+        expect("clicks stay quick", slowest < 0.4)
+        m.edit("turn", only: face.id) { $0.levelMode = .manual; $0.manualAngle = 6; $0.crop.ratioWidth = 4; $0.crop.ratioHeight = 5; $0.frame.kind = .polaroid }
+        m.removeSpots()
+        expect("reset removes all", m.settings.spots.isEmpty)
+        await wait(0.4)
+        press(0.45, 0.6)
+        await until("works on a rotated, cropped and framed photo", 3) { m.settings.spots.count == 1 }
+        expect("circle matches there too", m.canvas.marks.first.map { hypot($0.center.x - 0.45, $0.center.y - 0.6) < 0.002 } == true)
+        m.actualSize = true
+        m.viewCenter = CGPoint(x: 0.45, y: 0.6)
+        m.canvas.setCenter(m.viewCenter)
+        m.refresh()
+        await wait(0.3)
+        await until("zoomed picture is sharp", 6) { !m.sharpening && m.canvas.imageRect.width > 2000 }
+        let k = m.canvas.marks[0].center, near = bytes(await pixels())
+        press(k.x, k.y)
+        expect("zoomed click finds the same spot", m.settings.spots.isEmpty)
+        expect("zoomed picture changes back", bytes(await pixels()) != near)
+        press(k.x + 0.02, k.y + 0.02)
+        await until("zoomed click adds a spot", 3) { m.settings.spots.count == 1 }
+        m.actualSize = false
+        m.copyEdits()
+        expect("copied edits leave spots out", m.clipboard?.spots.isEmpty == true)
+        let kept = m.settings.spots
+        m.selection = [face.id]
+        m.pasteEdits(confirmed: true)
+        expect("paste keeps this photo's own spots", m.settings.spots == kept)
+        m.editingDefaults = true
+        expect("no circles while editing new-photo defaults", m.canvas.marks.isEmpty && !m.canvas.picking)
+        m.editingDefaults = false
+        m.save()
+        expect("spots are saved", (try? Session.load(m.session.folderURL))?.photos.first { $0.id == face.id }?.settings.spots == kept)
+        for theme in [Theme.dark, .light] { m.theme = theme; await wait(0.6); shot(window, out.appendingPathComponent("2-\(theme.rawValue).png")) }
+        m.tool = .light
+        expect("changing tool stops it", !m.spotting && !m.canvas.picking)
         print("DONE")
         fflush(stdout)
         exit(0)

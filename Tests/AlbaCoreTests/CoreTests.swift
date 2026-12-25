@@ -553,4 +553,72 @@ final class CoreTests: XCTestCase {
         a.contrast = 20; a.hue[3] = 20; a.vibrance = 10; a.shadows = 20
         measure { _ = ColorBaker.bake(a) }
     }
+
+    func testSkinSettingStaysReadable() throws {
+        var s = EditSettings()
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(s), as: UTF8.self).contains("skin"))
+        XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(s)).skin, 0)
+        s.skin = 60
+        XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(s)).skin, 60)
+    }
+
+    func testSkinSmoothingOnlyChangesTheFace() throws {
+        let n = 600
+        var px = [Float](repeating: 1, count: n * n * 4)
+        for i in 0..<(n * n) {
+            let v: Float = ((i % n) / 4 + (i / n) / 4) % 2 == 0 ? 0.92 : 1.08
+            px[i * 4] = 0.45 * v; px[i * 4 + 1] = 0.3 * v; px[i * 4 + 2] = 0.22 * v
+        }
+        let base = CIImage(bitmapData: px.withUnsafeBytes { Data($0) }, bytesPerRow: n * 16, size: CGSize(width: n, height: n), format: .RGBAf, colorSpace: ImageLoader.linearSpace)
+        let outline = (0..<24).map { i in CGPoint(x: 0.5 + 0.2 * cos(Double(i) / 12 * .pi), y: 0.5 + 0.2 * sin(Double(i) / 12 * .pi)) }
+        var analysis = PhotoAnalysis()
+        analysis.faces = [FaceMark(outline: outline, holes: [], height: 0.4, skin: [0.45, 0.3, 0.22])]
+        let r = Renderer()
+        func spread(_ skin: Double, _ x: Int, _ y: Int) throws -> Int {
+            var s = EditSettings()
+            s.autoEnabled = false
+            s.skin = skin
+            let image = try XCTUnwrap(r.cgImage(r.render(base, RenderRequest(settings: s, analysis: analysis))))
+            let data = try XCTUnwrap(image.dataProvider?.data as Data?)
+            var lo = 255, hi = 0
+            for j in y..<(y + 24) { for i in x..<(x + 24) { let v = Int(data[j * image.bytesPerRow + i * 4 + 1]); lo = min(lo, v); hi = max(hi, v) } }
+            return hi - lo
+        }
+        let before = try spread(0, 288, 288), light = try spread(30, 288, 288), strong = try spread(90, 288, 288)
+        XCTAssertGreaterThan(before, light)
+        XCTAssertGreaterThan(light, strong)
+        XCTAssertLessThan(Double(strong), Double(before) * 0.6)
+        XCTAssertEqual(try spread(90, 20, 20), try spread(0, 20, 20))
+    }
+
+    func testSpotIsReplacedByCleanSkin() throws {
+        let n = 400
+        var px = [Float](repeating: 1, count: n * n * 4)
+        for j in 0..<n { for i in 0..<n {
+            let shade = 0.3 + 0.2 * Float(i) / Float(n), dark: Float = hypot(Double(i) - 200, Double(j) - 200) < 5 ? 0.3 : 1
+            for (c, k) in [Float(1), 0.7, 0.5].enumerated() { px[(j * n + i) * 4 + c] = shade * k * dark }
+        } }
+        let base = CIImage(bitmapData: px.withUnsafeBytes { Data($0) }, bytesPerRow: n * 16, size: CGSize(width: n, height: n), format: .RGBAf, colorSpace: ImageLoader.linearSpace)
+        let r = Renderer()
+        let spot = try XCTUnwrap(Spot.find(base, at: CGPoint(x: 200, y: 200), radius: 0.025, avoiding: [], context: r.context))
+        XCTAssertGreaterThan(hypot(spot.dx, spot.dy), 0.05)
+        XCTAssertTrue(spot.contains(CGPoint(x: 206, y: 200), in: base.extent.size))
+        XCTAssertFalse(spot.contains(CGPoint(x: 212, y: 200), in: base.extent.size))
+        let done = r.healed(base, [spot])
+        func red(_ i: CIImage, _ x: Int) -> Float {
+            var v = [Float](repeating: 0, count: 4)
+            r.context.render(i, toBitmap: &v, rowBytes: 16, bounds: CGRect(x: x, y: 200, width: 1, height: 1), format: .RGBAf, colorSpace: ImageLoader.linearSpace)
+            return v[0]
+        }
+        XCTAssertLessThan(red(base, 200), 0.15)
+        XCTAssertEqual(red(done, 200), 0.4, accuracy: 0.01)
+        XCTAssertEqual(red(done, 193), 0.3 + 0.2 * 193 / 400, accuracy: 0.01)
+        XCTAssertEqual(red(done, 240), red(base, 240), accuracy: 0.0005)
+        let near = Spot(x: 0.52, y: 0.5, radius: 0.025, dx: 0.1, dy: 0)
+        let live = r.healed(base, [spot, near]), baked = r.baked(base, [spot, near], size: base.extent.size)
+        for x in stride(from: 180, to: 225, by: 3) { XCTAssertEqual(red(live, x), red(baked, x), accuracy: 0.002) }
+        var s = EditSettings()
+        s.spots = [spot]
+        XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(s)).spots, [spot])
+    }
 }

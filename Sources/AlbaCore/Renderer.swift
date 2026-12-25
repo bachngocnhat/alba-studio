@@ -54,6 +54,7 @@ public final class Renderer {
     private var films: [(FilmFrame.Key, CIImage)] = []
     private var captions: [(ShotCaption.Key, CIImage)] = []
     private let lock = NSLock()
+    private let skin = SkinSmoother()
 
     public init() {
         context = CIContext(options: [.workingColorSpace: ImageLoader.linearSpace, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
@@ -116,13 +117,18 @@ public final class Renderer {
 
     public func develop(_ base: CIImage, _ r: RenderRequest, size: CGSize? = nil, fast: Bool = false) -> CIImage {
         let size = size ?? base.extent.size
+        let base = baked(base, r.settings.spots, size: size)
         let n = fast ? ColorBaker.fastDimension : ColorBaker.dimension
         let a = r.adjustments
         let g = r.geometry(for: size)
         let rect = CGRect(x: 0, y: 0, width: max(g.size.width.rounded(.down), 1), height: max(g.size.height.rounded(.down), 1))
         var image = base.clampedToExtent().transformed(by: g.transform).cropped(to: rect)
         let long = max(size.width, size.height)
+        let before = image
         image = applyCube(gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r, n), n).cropped(to: rect)
+        if r.settings.skin > 0, let faces = r.analysis.faces {
+            image = skin.apply(image, before: before, faces: faces, amount: r.settings.skin / 100, size: size, transform: g.transform)
+        }
         image = detail(image, long * 0.012, a.clarity / 100 * 0.55)
         image = detail(image, long * 0.0018, a.texture / 100 * 0.8)
         image = detail(image, max(long * 0.0004, 0.6), a.sharpness / 100 * 1.6)

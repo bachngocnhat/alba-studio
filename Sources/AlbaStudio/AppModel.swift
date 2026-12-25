@@ -82,9 +82,12 @@ final class AppModel {
     var session: Session
     var selection: Set<UUID> = []
     var focus: UUID?
-    var editingDefaults = false { didSet { flush(); syncLive() } }
-    var tool: Tool = .camera { didSet { if tool != .light { stopPicking() } } }
-    var picking = false { didSet { canvas.picking = picking } }
+    var editingDefaults = false { didSet { flush(); syncLive(); updateMarks() } }
+    var tool: Tool = .camera { didSet { if tool != .light { stopPicking() }; if tool != .effects { stopSpotting() }; previews.update(self) } }
+    let previews = PresetPreviews()
+    var picking = false { didSet { updateMarks() } }
+    var spotting = false { didSet { updateMarks() } }
+    var spotSize = 50.0 { didSet { updateMarks() } }
     var grid = false
     var showOriginal = false {
         didSet {
@@ -166,7 +169,7 @@ final class AppModel {
     @ObservationIgnored let engine: LiveEngine
     @ObservationIgnored let canvas: PhotoCanvas
     @ObservationIgnored private(set) var frameCount = 0
-    @ObservationIgnored private var viewCenter = CGPoint(x: 0.5, y: 0.5)
+    @ObservationIgnored var viewCenter = CGPoint(x: 0.5, y: 0.5)
     @ObservationIgnored private var pending: [UUID: EditSettings] = [:]
     @ObservationIgnored private var pendingDefaults: EditSettings?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
@@ -281,8 +284,9 @@ final class AppModel {
             guard let self, !showExport, !showSession else { return false }
             switch key {
             case 53:
-                guard picking else { return false }
+                guard picking || spotting else { return false }
                 stopPicking()
+                stopSpotting()
             case 126, 125:
                 guard tool == .preset else { return false }
                 stepPreset(key == 125 ? 1 : -1)
@@ -293,14 +297,21 @@ final class AppModel {
             }
             return true
         }
-        canvas.onPick = { [weak self] in self?.pick(at: $0) }
+        canvas.onPick = { [weak self] p in
+            guard let self else { return }
+            if spotting { mark(at: p) } else { pick(at: p) }
+        }
+        canvas.onBrush = { [weak self] d in
+            guard let self else { return }
+            spotSize = min(max(spotSize + d, 0), 100)
+        }
         canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1) }
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
         canvas.onAttach = { [weak self] in self?.draw(fast: false) }
         reloadSavedSessions()
         session.photos.forEach { refreshThumbnail($0.id) }
-        session.photos.filter { $0.analysis == nil }.forEach { inspect($0.id) }
+        session.photos.filter { $0.analysis?.faces == nil }.forEach { inspect($0.id) }
         refresh()
     }
 
@@ -342,6 +353,7 @@ final class AppModel {
             flush()
             draw(fast: false)
             refreshOutput()
+            previews.update(self)
             saveSoon()
         }
     }
@@ -450,6 +462,7 @@ final class AppModel {
     private func draw(fast: Bool) {
         guard let p = photo else { return }
         drawnSize = previewSize
+        updateMarks()
         engine.submit(frame(p, fast: fast), to: .main, mirror: output.follows(p.id, latest: session.photos.last?.id))
     }
 
@@ -481,6 +494,7 @@ final class AppModel {
         }
         draw(fast: false)
         refreshOutput()
+        previews.update(self)
     }
 
     func refreshOutput() {
@@ -511,7 +525,10 @@ final class AppModel {
         pipeline.inspect(session.photos[i].url) { [weak self] info, analysis in
             guard let self, session.folder == folder, let i = index(id) else { return }
             session.photos[i].info = info
-            session.photos[i].analysis = analysis
+            if var old = session.photos[i].analysis {
+                old.faces = analysis?.faces ?? []
+                session.photos[i].analysis = old
+            } else { session.photos[i].analysis = analysis }
             if analysis == nil { broken.insert(id) }
             refreshThumbnail(id)
             if focus == id { refresh() } else { refreshOutput() }
@@ -679,6 +696,8 @@ final class AppModel {
 
     func choosePreset(_ id: String?) { edit("preset") { $0.presetID = id; $0.presetAmount = 1 } }
 
+    func chooseSkin(_ level: Double) { edit("skin level \(Date())") { $0.skin = $0.skin == level ? 0 : level } }
+
     func stepPreset(_ delta: Int) {
         let ids: [String?] = [nil] + presetGroups.flatMap(\.1).map(\.id)
         let i = (ids.firstIndex(of: settings.presetID) ?? 0) + delta
@@ -785,7 +804,7 @@ final class AppModel {
         restore(r.photos, r.defaults)
     }
 
-    func edit(_ key: String, _ change: (inout EditSettings) -> Void) {
+    func edit(_ key: String, only: UUID? = nil, _ change: (inout EditSettings) -> Void) {
         snapshot(key)
         if usesDefaults {
             var d = pendingDefaults ?? session.defaults
@@ -793,7 +812,7 @@ final class AppModel {
             pendingDefaults = d
             live.settings = d
         } else {
-            let chosen = selection.isEmpty ? Set([focus].compactMap { $0 }) : selection
+            let chosen = only.map { Set([$0]) } ?? (selection.isEmpty ? Set([focus].compactMap { $0 }) : selection)
             for p in session.photos where chosen.contains(p.id) {
                 var s = pending[p.id] ?? p.settings
                 change(&s)
@@ -833,6 +852,7 @@ final class AppModel {
         flush()
         clipboard = photo?.settings
         clipboard?.balance?.automatic = false
+        clipboard?.spots = []
         say(tr("Đã chép chỉnh sửa. Chọn ảnh khác rồi bấm Dán.", "Edits copied. Select other photos and choose Paste."))
     }
 
@@ -844,8 +864,9 @@ final class AppModel {
             return
         }
         edit("paste\(Date())") { s in
-            let angle = s.manualAngle, mode = s.levelMode
+            let angle = s.manualAngle, mode = s.levelMode, spots = s.spots
             s = c
+            s.spots = spots
             if c.levelMode == .manual { s.levelMode = mode; s.manualAngle = angle }
         }
         flush()
@@ -870,6 +891,7 @@ final class AppModel {
         s.crop.offsetX = 0
         s.crop.offsetY = 0
         s.balance?.automatic = false
+        s.spots = []
         return s
     }
 
@@ -1007,7 +1029,7 @@ final class AppModel {
         selection = focus.map { [$0] } ?? []
         save()
         s.photos.forEach { refreshThumbnail($0.id) }
-        s.photos.filter { $0.analysis == nil }.forEach { inspect($0.id) }
+        s.photos.filter { $0.analysis?.faces == nil }.forEach { inspect($0.id) }
         refresh()
     }
 

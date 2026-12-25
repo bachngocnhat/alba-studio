@@ -11,6 +11,7 @@ public enum Analyzer {
         let level = horizon(base, context: context)
         r.detectedAngle = level.angle
         r.levelConfident = level.confident
+        r.faces = faces(base, context: context)
         return r
     }
 

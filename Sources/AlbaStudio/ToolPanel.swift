@@ -328,18 +328,19 @@ struct PresetPanel: View {
 
     private func row(_ p: Preset?) -> some View {
         let on = model.settings.presetID == p?.id
-        return Button { model.choosePreset(p?.id) } label: {
+        return Button { model.choosePreset(on ? nil : p?.id) } label: {
             HStack {
-                Image(systemName: p == nil ? "circle.slash" : p?.lutFile != nil ? "cube" : "camera.filters").foregroundStyle(on ? Brand.selected : .secondary).frame(width: 18)
-                Text(p?.name ?? tr("Không dùng preset", "No preset")).lineLimit(1)
+                PresetPicture(id: p?.id ?? PresetPreviews.none, icon: p == nil ? "circle.slash" : p?.lutFile != nil ? "cube" : "camera.filters")
+                Text(p?.name ?? tr("Không dùng preset", "No preset")).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer()
                 if let p, !p.ignored.isEmpty { Image(systemName: "info.circle").foregroundStyle(.secondary).help(tr("Không hỗ trợ: ", "Not supported: ") + p.ignoredTitles.joined(separator: ", ")) }
                 if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            .padding(.leading, 4).padding(.trailing, 8).padding(.vertical, 4)
             .modifier(SoftFill(on: on))
         }
         .buttonStyle(.plain)
+        .help(on && p != nil ? tr("Bấm lần nữa để bỏ preset", "Click again to remove the preset") : p?.name ?? "")
         .id("preset-\(p?.id ?? "none")")
         .contextMenu {
             if let p, !p.builtIn {
@@ -351,7 +352,19 @@ struct PresetPanel: View {
 }
 
 struct EffectsPanel: View {
+    @Environment(AppModel.self) private var model
     var body: some View {
+        Group2(title: tr("Da mặt", "Face")) {
+            Segments(title: tr("Mức làm mịn", "Smoothing level"), selection: Binding(get: { model.live.settings.skin }, set: { v in model.chooseSkin(v) }), items: [
+                (tr("Tắt", "Off"), 0), (tr("Nhẹ", "Light"), 30), (tr("Vừa", "Medium"), 60), (tr("Mạnh", "Strong"), 90)
+            ])
+            .help(tr("Bấm lại mức đang chọn để tắt", "Click the selected level again to turn it off"))
+            SliderRow(title: tr("Làm mịn da", "Smooth skin"), path: \.skin, range: 0...100, format: "%.0f")
+            if !model.usesDefaults, model.photo?.analysis?.faces?.isEmpty == true {
+                Text(tr("Không thấy khuôn mặt trong ảnh này.", "No face found in this photo.")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        SpotGroup()
         Group2(title: tr("Hạt phim", "Film grain")) {
             SliderRow(title: tr("Lượng hạt", "Amount"), path: \.manual.grain, range: 0...100, format: "%.0f")
             SliderRow(title: tr("Cỡ hạt", "Size"), path: \.manual.grainSize, range: 5...100, reset: 25, format: "%.0f")

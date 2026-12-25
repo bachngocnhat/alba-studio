@@ -1,0 +1,99 @@
+import AlbaCore
+import CoreImage
+import SwiftUI
+
+@MainActor @Observable
+final class PresetPreviews {
+    private(set) var images: [String: CGImage] = [:]
+    @ObservationIgnored private var key: Key?
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private let worker = PreviewWorker()
+    nonisolated static let none = "none"
+    nonisolated static let shape = CGSize(width: 72, height: 54)
+
+    struct Key: Equatable {
+        var photo: UUID
+        var settings: EditSettings
+        var analysis: PhotoAnalysis?
+        var presets: [Preset]
+    }
+
+    func update(_ model: AppModel) {
+        guard model.tool == .preset, let p = model.photo else { return }
+        var s = model.settings
+        s.presetID = nil
+        s.presetAmount = 1
+        s.frame = FrameSettings()
+        s.skin = 0
+        s.spots = []
+        let new = Key(photo: p.id, settings: s, analysis: p.analysis, presets: model.presets)
+        if new == key { return }
+        if new.photo != key?.photo { images = [:] }
+        key = new
+        task?.cancel()
+        let jobs: [(String, RenderRequest)] = ([nil] + model.presetGroups.flatMap(\.1).map(Optional.some)).map { preset in
+            var one = s
+            one.presetID = preset?.id
+            return (preset?.id ?? Self.none, model.request(one, p.analysis, p.info))
+        }
+        let url = p.url, worker = worker, pipeline = model.pipeline
+        task = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            for start in stride(from: 0, to: jobs.count, by: 6) {
+                if Task.isCancelled { return }
+                let part = Array(jobs[start..<min(start + 6, jobs.count)])
+                let done = await worker.draw(url, part, pipeline)
+                if Task.isCancelled { return }
+                self?.images.merge(done) { $1 }
+            }
+        }
+    }
+}
+
+final class PreviewWorker: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "preset.previews", qos: .utility)
+    private let renderer = Renderer()
+
+    func draw(_ url: URL, _ jobs: [(String, RenderRequest)], _ pipeline: RenderPipeline) async -> [String: CGImage] {
+        await withCheckedContinuation { next in
+            queue.async { [self] in
+                var out: [String: CGImage] = [:]
+                autoreleasepool {
+                    if let base = try? pipeline.small(url) {
+                        for (id, r) in jobs { out[id] = renderer.cgImage(crop(renderer.develop(base, r, fast: true), base.extent.size, r)) }
+                    }
+                }
+                next.resume(returning: out)
+            }
+        }
+    }
+
+    private func crop(_ image: CIImage, _ size: CGSize, _ r: RenderRequest) -> CIImage {
+        let e = image.extent, ratio = PresetPreviews.shape.width / PresetPreviews.shape.height
+        var w = min(e.width, e.height * ratio), center = CGPoint(x: e.midX, y: e.midY)
+        if let f = r.analysis.faces?.first {
+            center = CGPoint(x: f.center.x * size.width, y: f.center.y * size.height).applying(r.geometry(for: size).transform)
+            w = min(w, max(f.height * max(size.width, size.height) * 2.4 * ratio, 90))
+        }
+        let h = w / ratio
+        let box = CGRect(x: min(max(center.x - w / 2, e.minX), e.maxX - w), y: min(max(center.y - h / 2, e.minY), e.maxY - h), width: w, height: h).integral.intersection(e)
+        return image.cropped(to: box)
+    }
+}
+
+struct PresetPicture: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    let icon: String
+    var body: some View {
+        ZStack {
+            Color.primary.opacity(0.06)
+            if let image = model.photo == nil ? nil : model.previews.images[id] {
+                Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFill()
+            } else { Image(systemName: icon).foregroundStyle(.secondary) }
+        }
+        .frame(width: PresetPreviews.shape.width, height: PresetPreviews.shape.height)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .accessibilityHidden(true)
+    }
+}

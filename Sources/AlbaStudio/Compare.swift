@@ -24,6 +24,8 @@ extension RenderRequest {
         r.settings.presetID = nil
         r.settings.manual = Adjustments()
         r.settings.blur = 0
+        r.settings.skin = 0
+        r.settings.spots = []
         r.preset = nil
         r.lut = nil
         return r
