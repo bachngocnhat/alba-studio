@@ -200,6 +200,13 @@ final class LiveEngine {
     }
     #endif
 
+    func probe<T>(_ url: URL, baseSize: CGFloat, _ work: @escaping (CIImage, CIContext) -> T, done: @escaping @MainActor (T?) -> Void) {
+        queue.async { [self] in
+            let result = autoreleasepool { (try? base(url, baseSize)).map { work($0, context) } }
+            DispatchQueue.main.async { done(result) }
+        }
+    }
+
     private func compose(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ inset: CGFloat, _ target: LiveChannel, _ report: inout LiveReport) -> CIImage {
         if target == .main && frame.original && frame.actualSize {
             var before = frame
@@ -318,17 +325,19 @@ final class LiveEngine {
             .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
     }
 
-    private func base(_ frame: LiveFrame) throws -> CIImage {
-        let key = "\(frame.url.path)|\(frame.baseSize)"
+    private func base(_ frame: LiveFrame) throws -> CIImage { try base(frame.url, frame.baseSize) }
+
+    private func base(_ url: URL, _ baseSize: CGFloat) throws -> CIImage {
+        let key = "\(url.path)|\(baseSize)"
         if let i = bases.firstIndex(where: { $0.key == key }) {
             let hit = bases.remove(at: i)
             bases.append(hit)
             return hit.image
         }
-        let loaded = try ImageLoader.load(frame.url, maxPixel: frame.baseSize)
+        let loaded = try ImageLoader.load(url, maxPixel: baseSize)
         guard let image = texture(loaded, loaded.extent.integral) else { throw ImageLoader.LoadError.unreadable }
         bases.append((key, image))
-        if bases.count > (frame.baseSize > 3000 ? 4 : 8) { bases.removeFirst() }
+        if bases.count > (baseSize > 3000 ? 4 : 8) { bases.removeFirst() }
         return image
     }
 }
@@ -349,6 +358,8 @@ final class PhotoCanvas: NSView {
     var panning = false { didSet { if !panning { center = CGPoint(x: 0.5, y: 0.5) } } }
     var compare = CompareMode.off { didSet { if compare != oldValue { updateDivider() } } }
     var split: CGFloat = 0.5 { didSet { if split != oldValue { updateDivider() } } }
+    var picking = false { didSet { if picking != oldValue { window?.invalidateCursorRects(for: self) } } }
+    var onPick: ((CGPoint) -> Void)?
     var onSplit: ((CGFloat, Bool) -> Void)?
     var onPan: ((CGPoint) -> Void)?
     var onDrag: ((CGSize, Bool) -> Void)?
@@ -452,6 +463,7 @@ final class PhotoCanvas: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
+        if picking { return addCursorRect(bounds, cursor: .crosshair) }
         if compare == .split { addCursorRect(NSRect(x: dividerX - 14, y: 0, width: 28, height: bounds.height), cursor: .resizeLeftRight) }
     }
 
@@ -519,6 +531,12 @@ final class PhotoCanvas: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if picking {
+            guard imageRect.width > 1, imageRect.height > 1 else { return }
+            let p = convert(event.locationInWindow, from: nil)
+            onPick?(CGPoint(x: (p.x * scale - imageRect.minX) / imageRect.width, y: (p.y * scale - imageRect.minY) / imageRect.height))
+            return
+        }
         movingSplit = nearDivider(event)
         if movingSplit {
             if event.clickCount == 2 { onSplit?(0.5, true) }

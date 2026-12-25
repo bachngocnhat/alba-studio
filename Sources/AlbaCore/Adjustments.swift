@@ -87,6 +87,9 @@ public struct Adjustments: Codable, Equatable, Sendable {
     public func adding(_ o: Adjustments) -> Adjustments {
         var r = self
         for key in Self.toneKeys { r[keyPath: key] += o[keyPath: key] }
+        for key in Self.bandKeys {
+            for (i, v) in o[keyPath: key].enumerated() where v != 0 { r[keyPath: key][i] = min(max(r[keyPath: key][i] + v, -100), 100) }
+        }
         return r
     }
 
@@ -104,7 +107,8 @@ public struct Adjustments: Codable, Equatable, Sendable {
         r.grayscale = base.grayscale || manual.grayscale
         r.exposure = min(max(r.exposure, -5), 5)
         for key in toneKeys where key != \Adjustments.exposure {
-            r[keyPath: key] = min(max(r[keyPath: key], -100), 100)
+            let limit = key == \Adjustments.temperature ? WhiteBalance.temperatureLimit : key == \Adjustments.tint ? WhiteBalance.tintLimit : 100
+            r[keyPath: key] = min(max(r[keyPath: key], -limit), limit)
         }
         return r
     }

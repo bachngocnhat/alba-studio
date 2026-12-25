@@ -167,7 +167,8 @@ struct ToneRow: View {
     var format = "%+.0f"
     var body: some View {
         let auto = model.autoValue(key)
-        let value = min(max(auto + model.live.settings.manual[keyPath: key], range.lowerBound), range.upperBound)
+        let sum = auto + model.live.settings.manual[keyPath: key]
+        let value = key == \.temperature || key == \.tint ? sum : min(max(sum, range.lowerBound), range.upperBound)
         SliderFace(title: title, value: value, range: range, reset: auto, format: format, signed: true) { v in
             let own = v - auto
             model.edit(title) { $0.manual[keyPath: key] = abs(own) < 0.0001 ? 0 : own }
@@ -238,11 +239,13 @@ struct LightPanel: View {
             ToneRow(title: tr("Điểm đen", "Blacks"), key: \.blacks)
         }
         Group2(title: tr("Màu", "Color")) {
+            BalanceRow()
             ToneRow(title: tr("Lạnh – ấm", "Temperature"), key: \.temperature)
             ToneRow(title: tr("Xanh lá – hồng", "Tint"), key: \.tint)
             ToneRow(title: tr("Rực màu nhạt", "Vibrance"), key: \.vibrance)
             ToneRow(title: tr("Bão hòa", "Saturation"), key: \.saturation)
         }
+        Group2(title: tr("Chỉnh từng màu", "Color mixer")) { ColorMixer() }
     }
 }
 

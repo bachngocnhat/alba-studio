@@ -248,6 +248,83 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(old.captionDetails)
     }
 
+    func testWhiteBalancePicksNeutral() throws {
+        for c in [SIMD3<Float>(0.5, 0.38, 0.25), SIMD3(0.3, 0.36, 0.45), SIMD3(0.4, 0.34, 0.41), SIMD3(0.7, 0.4, 0.2), SIMD3(0.32, 0.4, 0.33)] {
+            let w = try WhiteBalance.neutral(c).get()
+            var a = Adjustments()
+            a.temperature = w.temperature
+            a.tint = w.tint
+            let out = ColorBaker.apply(c, a)
+            XCTAssertFalse(w.limited)
+            XCTAssertLessThan(out.max() - out.min(), 0.006, "\(c) \(w) \(out)")
+        }
+        XCTAssertEqual(try WhiteBalance.neutral(SIMD3(0.2, 0.2, 0.2)).get(), try WhiteBalance.neutral(SIMD3(0.4, 0.4, 0.4)).get())
+        XCTAssertEqual(WhiteBalance.neutral(SIMD3(1, 1, 0.9)), .failure(.tooBright))
+        XCTAssertEqual(WhiteBalance.neutral(SIMD3(0.001, 0.001, 0.001)), .failure(.tooDark))
+        XCTAssertTrue(try WhiteBalance.neutral(SIMD3(0.9, 0.3, 0.02)).get().limited)
+    }
+
+    func testAutomaticWhiteBalance() throws {
+        var scene: [SIMD3<Float>] = []
+        for i in 0..<3000 { scene.append(SIMD3(repeating: 0.05 + Float(i % 60) / 100)) }
+        for i in 0..<1500 { scene.append(SIMD3(0.45, 0.25, 0.17) * (0.6 + Float(i % 40) / 60)) }
+        for i in 0..<1500 { scene.append(SIMD3(0.06, 0.16, 0.05) * (0.6 + Float(i % 40) / 60)) }
+        let clean = try WhiteBalance.automatic(scene).get()
+        XCTAssertLessThan(abs(clean.temperature), 8)
+        XCTAssertLessThan(abs(clean.tint), 12)
+        for cast in [SIMD3<Float>(1.2, 1, 0.75), SIMD3(0.85, 1, 1.2), SIMD3(0.95, 1.08, 0.95)] {
+            let w = try WhiteBalance.automatic(scene.map { $0 * cast }).get()
+            var a = Adjustments()
+            a.temperature = w.temperature
+            a.tint = w.tint
+            let out = ColorBaker.apply(cast * 0.3, a)
+            XCTAssertLessThan(out.max() - out.min(), 0.05, "\(cast) \(w) \(out)")
+        }
+        XCTAssertEqual(WhiteBalance.automatic([SIMD3<Float>](repeating: SIMD3(0.5, 0.03, 0.02), count: 4000)), .failure(.unsure))
+    }
+
+    func testColorBandsStack() {
+        var preset = Adjustments(), own = Adjustments()
+        preset.bandSaturation[1] = 40
+        own.bandSaturation[1] = -20
+        own.bandLuminance[5] = 80
+        let r = Adjustments.resolve(auto: nil, preset: preset, presetReplacesAuto: false, manual: own)
+        XCTAssertEqual(r.bandSaturation[1], 20)
+        XCTAssertEqual(r.bandLuminance[5], 80)
+        XCTAssertEqual(Adjustments.resolve(auto: nil, preset: preset, presetReplacesAuto: false, manual: Adjustments()).bandSaturation[1], 40)
+        var mute = Adjustments()
+        mute.bandSaturation[1] = -100
+        let skin = SIMD3<Float>(0.5, 0.25, 0.1), sky = SIMD3<Float>(0.1, 0.2, 0.5)
+        let a = ColorBaker.apply(skin, mute), b = ColorBaker.apply(skin, Adjustments())
+        XCTAssertLessThan(a.max() - a.min(), (b.max() - b.min()) * 0.5)
+        let d = ColorBaker.apply(sky, mute) - ColorBaker.apply(sky, Adjustments())
+        XCTAssertLessThan(max(d.max(), -d.min()), 0.0001)
+    }
+
+    func testPickPointFollowsCropAndFrame() throws {
+        let renderer = Renderer(), base = CGSize(width: 1200, height: 800)
+        var s = EditSettings()
+        s.crop = CropSettings(ratioWidth: 1, ratioHeight: 1)
+        s.levelMode = .manual
+        s.manualAngle = 4
+        s.frame.kind = .polaroid
+        let r = RenderRequest(settings: s, analysis: PhotoAnalysis())
+        let mark = CGPoint(x: 660, y: 470)
+        let dot = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: mark.x - 6, y: mark.y - 6, width: 12, height: 12))
+        let source = dot.composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(origin: .zero, size: base)))
+        let g = r.geometry(for: base)
+        let size = CGSize(width: g.size.width.rounded(.down), height: g.size.height.rounded(.down)), place = renderer.placement(size, r)
+        let shown = mark.applying(g.transform)
+        let f = CGPoint(x: (shown.x + place.origin.x) / place.canvas.width, y: (shown.y + place.origin.y) / place.canvas.height)
+        let p = try XCTUnwrap(r.sourcePoint(f, base: base, renderer: renderer))
+        XCTAssertEqual(p.x, mark.x, accuracy: 0.01)
+        XCTAssertEqual(p.y, mark.y, accuracy: 0.01)
+        XCTAssertNil(r.sourcePoint(CGPoint(x: 0.5, y: 0.01), base: base, renderer: renderer))
+        let hit = try XCTUnwrap(WhiteBalance.sample(source, at: p, radius: 3, context: renderer.context))
+        XCTAssertGreaterThan(hit.min(), 0.99)
+        XCTAssertLessThan(try XCTUnwrap(WhiteBalance.sample(source, at: CGPoint(x: 200, y: 200), radius: 3, context: renderer.context)).max(), 0.01)
+    }
+
     func testLUT() throws {
         var text = "TITLE \"t\"\nLUT_3D_SIZE 2\n"
         for b in 0..<2 { for g in 0..<2 { for r in 0..<2 { text += "\(b) \(g) \(r)\n" } } }

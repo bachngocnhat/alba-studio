@@ -7,6 +7,10 @@ enum SelfCheck {
     static func runIfRequested(_ model: AppModel) {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["ALBA_CHECK_OUT"], let samples = env["ALBA_CHECK_SAMPLES"], env["ALBA_HOME"] != nil else { return }
+        if env["ALBA_CHECK_ONLY"] == "color" {
+            Task { await onlyColor(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "panels" {
             Task { await onlyPanels(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -139,6 +143,101 @@ enum SelfCheck {
             }
             m.undo()
         }
+    }
+
+    private static func onlyColor(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return print("FAIL no window") }
+        let files = (try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []
+        m.importFiles(files.filter(ImageLoader.isImage))
+        await until("photos added") { !m.session.photos.isEmpty && m.session.photos.allSatisfy { $0.analysis != nil } }
+        m.select(m.session.photos[0].id)
+        m.tool = .light
+        m.grid = false
+        m.edit("plain") { $0.autoEnabled = false }
+        await wait(1)
+        func click(_ x: CGFloat, _ y: CGFloat) {
+            let r = m.canvas.imageRect, k = window.backingScaleFactor
+            let p = m.canvas.convert(CGPoint(x: (r.minX + r.width * x) / k, y: (r.minY + r.height * y) / k), to: nil)
+            m.canvas.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        func spread(_ i: CGImage?, _ x: CGFloat, _ y: CGFloat) -> Int {
+            guard let i else { return 999 }
+            let r = m.canvas.imageRect
+            let c = NSBitmapImageRep(cgImage: i).colorAt(x: Int(r.minX + r.width * x), y: i.height - Int(r.minY + r.height * y))?.usingColorSpace(.sRGB)
+            guard let c else { return 999 }
+            let v = [c.redComponent, c.greenComponent, c.blueComponent]
+            return Int(((v.max()! - v.min()!) * 255).rounded())
+        }
+        func pixels() async -> CGImage? {
+            await wait(0.4)
+            m.engine.capturing = true
+            m.engine.redraw(.main)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[.main]
+        }
+        func pair() -> (Double, Double) { (m.settings.manual.temperature, m.settings.manual.tint) }
+        print("     before spread \(spread(await pixels(), 0.2, 0.5))")
+        save(await pixels(), out.appendingPathComponent("1-before.png"))
+        m.startPicking()
+        await wait(0.3)
+        expect("picking is on", m.picking && m.canvas.picking)
+        shot(window, out.appendingPathComponent("2-picking.png"))
+        click(0.2, 1.02)
+        await wait(0.3)
+        expect("click outside keeps picking", m.picking && pair() == (0, 0))
+        click(0.8, 0.9)
+        await wait(0.3)
+        expect("burnt spot is refused", m.picking && pair() == (0, 0) && m.toast != nil)
+        click(0.2, 0.5)
+        await until("eyedropper sets the balance", 3) { !m.picking && pair() != (0, 0) }
+        await wait(0.6)
+        print("     picked \(pair()) spread \(spread(await pixels(), 0.2, 0.5))")
+        expect("clicked spot is neutral", spread(await pixels(), 0.2, 0.5) <= 4)
+        save(await pixels(), out.appendingPathComponent("3-picked.png"))
+        shot(window, out.appendingPathComponent("4-panel.png"))
+        m.undo()
+        expect("one undo restores it", pair() == (0, 0))
+        m.edit("frame") { $0.frame.kind = .polaroid; $0.crop = CropSettings(ratioWidth: 1, ratioHeight: 1) }
+        await wait(0.6)
+        m.startPicking()
+        click(0.2, 0.55)
+        await until("works with crop and frame", 3) { pair() != (0, 0) }
+        await wait(0.6)
+        expect("clicked spot is neutral in the frame", spread(await pixels(), 0.2, 0.55) <= 4)
+        m.undo()
+        m.undo()
+        m.startPicking()
+        m.tool = .effects
+        expect("changing tool stops picking", !m.picking)
+        m.tool = .light
+        m.autoBalance()
+        await until("auto balance", 3) { pair() != (0, 0) }
+        await wait(0.6)
+        print("     auto \(pair()) spread \(spread(await pixels(), 0.2, 0.5))")
+        expect("auto makes the gray card neutral", spread(await pixels(), 0.2, 0.5) <= 14)
+        let plain = await pixels()
+        m.edit("band") { $0.manual.bandSaturation[5] = -100 }
+        await wait(0.6)
+        expect("one color can be muted", spread(await pixels(), 0.62, 0.5) < spread(plain, 0.62, 0.5) / 2)
+        expect("other colors stay", abs(spread(await pixels(), 0.45, 0.5) - spread(plain, 0.45, 0.5)) <= 1)
+        save(await pixels(), out.appendingPathComponent("5-muted-blue.png"))
+        for theme in [Theme.dark, .light] {
+            m.theme = theme
+            await wait(0.6)
+            shot(window, out.appendingPathComponent("6-\(theme.rawValue).png"))
+            func scrolls(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrolls) }
+            for v in scrolls(window.contentView!) {
+                guard let d = v.documentView, d.frame.height > v.contentSize.height + 40 else { continue }
+                d.scroll(NSPoint(x: 0, y: d.isFlipped ? d.frame.height : 0))
+            }
+            await wait(0.4)
+            shot(window, out.appendingPathComponent("7-\(theme.rawValue).png"))
+        }
+        print("DONE")
+        fflush(stdout)
+        exit(0)
     }
 
     private static func onlyPanels(_ m: AppModel, _ out: URL, _ samples: URL) async {

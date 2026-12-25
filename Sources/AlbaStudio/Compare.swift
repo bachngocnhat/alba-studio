@@ -39,7 +39,7 @@ final class HoldKey {
         guard monitor == nil else { return }
         var down = false
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
-            if e.type == .keyDown, (123...126).contains(e.keyCode) {
+            if e.type == .keyDown, ((123...126).contains(e.keyCode) || e.keyCode == 53) {
                 let first = e.window?.firstResponder
                 guard e.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]), e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(first is NSTextView) else { return e }
                 return MainActor.assumeIsolated { press(e.keyCode, first is NSSlider) } ? nil : e

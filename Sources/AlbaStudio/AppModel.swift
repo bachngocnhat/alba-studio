@@ -83,7 +83,8 @@ final class AppModel {
     var selection: Set<UUID> = []
     var focus: UUID?
     var editingDefaults = false { didSet { flush(); syncLive() } }
-    var tool: Tool = .camera
+    var tool: Tool = .camera { didSet { if tool != .light { stopPicking() } } }
+    var picking = false { didSet { canvas.picking = picking } }
     var grid = false
     var showOriginal = false {
         didSet {
@@ -270,6 +271,9 @@ final class AppModel {
         } press: { [weak self] key, onSlider in
             guard let self, !showExport, !showSession else { return false }
             switch key {
+            case 53:
+                guard picking else { return false }
+                stopPicking()
             case 126, 125:
                 guard tool == .preset else { return false }
                 stepPreset(key == 125 ? 1 : -1)
@@ -280,6 +284,7 @@ final class AppModel {
             }
             return true
         }
+        canvas.onPick = { [weak self] in self?.pick(at: $0) }
         canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1) }
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
