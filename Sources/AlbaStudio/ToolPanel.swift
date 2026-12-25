@@ -381,7 +381,7 @@ struct CropPanel: View {
                     ForEach(ratios, id: \.0) { r in
                         let on = s.crop.ratioWidth == r.1 && s.crop.ratioHeight == r.2
                         Button { set(r.1, r.2) } label: {
-                            Text(r.0).font(.callout).frame(maxWidth: .infinity).padding(.vertical, 6)
+                            Text(r.0).font(.callout).evenLines().frame(maxWidth: .infinity).frame(height: 29)
                                 .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
                         }.buttonStyle(.plain)
@@ -494,7 +494,7 @@ struct FramePanel: View {
 
     private func tile(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.callout).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 8)
+            Text(title).font(.callout).lineLimit(1).evenLines().frame(maxWidth: .infinity).frame(height: 33)
                 .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
                 .contentShape(Rectangle())

@@ -7,6 +7,10 @@ enum SelfCheck {
     static func runIfRequested(_ model: AppModel) {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["ALBA_CHECK_OUT"], let samples = env["ALBA_CHECK_SAMPLES"], env["ALBA_HOME"] != nil else { return }
+        if env["ALBA_CHECK_ONLY"] == "panels" {
+            Task { await onlyPanels(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "quit" {
             Task { await onlyQuitting(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -135,6 +139,27 @@ enum SelfCheck {
             }
             m.undo()
         }
+    }
+
+    private static func onlyPanels(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let window = NSApp.windows.first { $0.canBecomeMain }
+        let files = (try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []
+        m.importFiles(Array(files.filter(ImageLoader.isImage).prefix(2)))
+        await until("photos added") { !m.session.photos.isEmpty && m.session.photos.allSatisfy { $0.analysis != nil } }
+        for t in Tool.allCases {
+            m.tool = t
+            if t == .frame { m.edit("frame") { $0.frame.kind = .film } }
+            await wait(1)
+            shot(window, out.appendingPathComponent("\(t.rawValue).png"))
+        }
+        m.showExport = true
+        await wait(0.8)
+        shot(window?.attachedSheet, out.appendingPathComponent("export.png"))
+        m.showExport = false
+        print("DONE")
+        fflush(stdout)
+        exit(0)
     }
 
     private static func onlyQuitting(_ m: AppModel, _ out: URL, _ samples: URL) async {

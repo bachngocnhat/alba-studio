@@ -102,3 +102,7 @@ struct Segments<Value: Hashable>: View {
         .accessibilityLabel(title)
     }
 }
+
+extension View {
+    func evenLines() -> some View { typesettingLanguage(Locale.Language(identifier: "en")) }
+}
