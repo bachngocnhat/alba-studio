@@ -823,6 +823,7 @@ final class AppModel {
     func copyEdits() {
         flush()
         clipboard = photo?.settings
+        clipboard?.balance?.automatic = false
         say(tr("Đã chép chỉnh sửa. Chọn ảnh khác rồi bấm Dán.", "Edits copied. Select other photos and choose Paste."))
     }
 
@@ -859,6 +860,7 @@ final class AppModel {
         if s.levelMode == .manual { s.levelMode = .off; s.manualAngle = 0 }
         s.crop.offsetX = 0
         s.crop.offsetY = 0
+        s.balance?.automatic = false
         return s
     }
 

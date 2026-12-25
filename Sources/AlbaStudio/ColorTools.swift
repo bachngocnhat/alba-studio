@@ -10,7 +10,13 @@ extension AppModel {
         grid = false
         showOriginal = false
         compare = .off
+        removeBalance()
         picking = true
+    }
+
+    func removeBalance() {
+        guard settings.balance != nil else { return }
+        edit("unbalance\(Date())") { $0.removeBalance() }
     }
 
     func stopPicking() { if picking { picking = false } }
@@ -27,24 +33,25 @@ extension AppModel {
             guard let self, focus == p.id, picking else { return }
             guard let found = result ?? nil else { return say(tr("Hãy bấm vào bên trong ảnh.", "Click inside the photo.")) }
             if case .success = found { stopPicking() }
-            balance(found)
+            balance(found, automatic: false)
         }
     }
 
     func autoBalance() {
         guard canBalance, let p = photo else { return }
         stopPicking()
+        if settings.balance?.automatic == true { return removeBalance() }
         let raw = ImageLoader.isRAW(p.url)
         engine.probe(p.url, baseSize: previewSize) { WhiteBalance.automatic($0, context: $1, isRAW: raw) } done: { [weak self] result in
             guard let self, focus == p.id, let result else { return }
-            balance(result)
+            balance(result, automatic: true)
         }
     }
 
-    private func balance(_ result: Result<WhiteBalance, WhiteBalance.Problem>) {
+    private func balance(_ result: Result<WhiteBalance, WhiteBalance.Problem>, automatic: Bool) {
         switch result {
         case let .success(w):
-            edit("balance\(Date())") { $0.manual.temperature = w.temperature; $0.manual.tint = w.tint }
+            edit("balance\(Date())") { $0.apply(w, automatic: automatic) }
             if w.limited { say(tr("Ảnh ám màu quá mạnh, app đã sửa tới mức tối đa.", "The color cast is very strong. It was corrected as far as possible.")) }
         case .failure(.tooBright): say(tr("Chỗ này sáng quá nên mất màu. Hãy bấm vào vùng trắng hoặc xám tối hơn.", "That spot is too bright to read. Click a darker white or gray area."))
         case .failure(.tooDark): say(tr("Chỗ này tối quá. Hãy bấm vào vùng trắng hoặc xám sáng hơn.", "That spot is too dark. Click a brighter white or gray area."))
@@ -56,21 +63,49 @@ extension AppModel {
 struct BalanceRow: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let mark = model.live.settings.balance
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Button { model.startPicking() } label: { Label(tr("Ống hút", "Eyedropper"), systemImage: "eyedropper") }
                     .buttonStyle(AlbaButton(kind: .tile, on: model.picking))
                     .help(tr("Bấm vào chỗ vốn trắng hoặc xám trong ảnh để sửa màu ám", "Click something white or gray in the photo to remove a color cast"))
                     .accessibilityAddTraits(model.picking ? .isSelected : [])
                 Button { model.autoBalance() } label: { Label(tr("Tự cân trắng", "Auto Balance"), systemImage: "wand.and.stars") }
-                    .buttonStyle(AlbaButton(kind: .tile))
-                    .help(tr("App tự tìm màu trắng và sửa màu ám", "Find white automatically and remove the color cast"))
+                    .buttonStyle(AlbaButton(kind: .tile, on: mark?.automatic == true && !model.picking))
+                    .help(mark?.automatic == true ? tr("Bấm lần nữa để bỏ và về màu cũ", "Click again to turn off and restore the color") : tr("App tự tìm màu trắng và sửa màu ám", "Find white automatically and remove the color cast"))
+                    .accessibilityAddTraits(mark?.automatic == true ? .isSelected : [])
             }
             .disabled(!model.canBalance)
-            if model.picking {
-                Text(tr("Bấm vào chỗ vốn trắng hoặc xám trong ảnh. Nhấn Esc để thôi.", "Click something white or gray in the photo. Press Esc to cancel.")).font(.caption).foregroundStyle(.secondary)
-            }
         }
+    }
+}
+
+struct BalanceReset: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        ResetIcon(visible: model.picking || model.live.settings.balance != nil, help: tr("Bỏ cân trắng, về màu cũ", "Remove white balance and restore the color")) {
+            model.stopPicking()
+            model.removeBalance()
+        }
+    }
+}
+
+struct ResetIcon: View {
+    let visible: Bool
+    let help: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.counterclockwise").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+                .modifier(SoftFill(on: false, radius: 5))
+        }
+        .buttonStyle(.plain)
+        .opacity(visible ? 1 : 0)
+        .disabled(!visible)
+        .accessibilityHidden(!visible)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -117,10 +152,9 @@ struct ColorMixer: View {
         HStack {
             Text(b.name).font(.callout.weight(.semibold)) + Text("  " + b.hint).font(.caption).foregroundStyle(.secondary)
             Spacer()
-            Button(tr("Đặt lại", "Reset")) {
+            ResetIcon(visible: used(i), help: tr("Đặt lại màu này", "Reset this color")) {
                 model.edit("band\(i)reset") { $0.manual.hue[i] = 0; $0.manual.bandSaturation[i] = 0; $0.manual.bandLuminance[i] = 0 }
             }
-            .controlSize(.small).opacity(used(i) ? 1 : 0).disabled(!used(i))
         }
         Group {
             BandRow(title: tr("Sắc màu", "Hue"), key: "hue\(i)", path: \.manual.hue[i])

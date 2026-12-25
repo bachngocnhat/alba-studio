@@ -163,6 +163,12 @@ public struct FrameSettings: Codable, Equatable, Sendable {
     }
 }
 
+public struct BalanceMark: Codable, Equatable, Sendable {
+    public var automatic: Bool
+    public var temperature: Double
+    public var tint: Double
+}
+
 public struct EditSettings: Codable, Equatable, Sendable {
     public var autoEnabled = true
     public var presetID: String?
@@ -174,7 +180,21 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var manualAngle = 0.0
     public var crop = CropSettings()
     public var frame = FrameSettings()
+    public var balance: BalanceMark?
     public init() {}
+
+    public mutating func apply(_ w: WhiteBalance, automatic: Bool) {
+        balance = BalanceMark(automatic: automatic, temperature: balance?.temperature ?? manual.temperature, tint: balance?.tint ?? manual.tint)
+        manual.temperature = w.temperature
+        manual.tint = w.tint
+    }
+
+    public mutating func removeBalance() {
+        guard let b = balance else { return }
+        manual.temperature = b.temperature
+        manual.tint = b.tint
+        balance = nil
+    }
 }
 
 public struct PhotoAnalysis: Codable, Equatable, Sendable {

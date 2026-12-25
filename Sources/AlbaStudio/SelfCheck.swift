@@ -199,6 +199,31 @@ enum SelfCheck {
         shot(window, out.appendingPathComponent("4-panel.png"))
         m.undo()
         expect("one undo restores it", pair() == (0, 0))
+        m.edit("own") { $0.manual.temperature = 12; $0.manual.tint = -5 }
+        m.autoBalance()
+        await until("auto turns on", 3) { m.settings.balance?.automatic == true && pair() != (12, -5) }
+        await wait(0.5)
+        shot(window, out.appendingPathComponent("8-auto-on.png"))
+        m.autoBalance()
+        expect("auto again restores my own values", pair() == (12, -5) && m.settings.balance == nil)
+        m.autoBalance()
+        await until("auto on again", 3) { m.settings.balance?.automatic == true }
+        m.startPicking()
+        expect("eyedropper drops auto first", m.picking && pair() == (12, -5) && m.settings.balance == nil)
+        await wait(0.5)
+        shot(window, out.appendingPathComponent("9-picking.png"))
+        m.startPicking()
+        expect("eyedropper again cancels", !m.picking && pair() == (12, -5))
+        m.startPicking()
+        click(0.2, 0.5)
+        await until("picked", 3) { m.settings.balance?.automatic == false }
+        await wait(0.5)
+        shot(window, out.appendingPathComponent("10-picked.png"))
+        m.autoBalance()
+        await until("switch from eyedropper to auto", 3) { m.settings.balance?.automatic == true }
+        m.removeBalance()
+        expect("restore returns to my own values", pair() == (12, -5) && m.settings.balance == nil)
+        m.edit("zero") { $0.manual.temperature = 0; $0.manual.tint = 0 }
         m.edit("frame") { $0.frame.kind = .polaroid; $0.crop = CropSettings(ratioWidth: 1, ratioHeight: 1) }
         await wait(0.6)
         m.startPicking()

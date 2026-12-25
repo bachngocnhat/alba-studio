@@ -238,7 +238,13 @@ struct LightPanel: View {
             ToneRow(title: tr("Điểm trắng", "Whites"), key: \.whites)
             ToneRow(title: tr("Điểm đen", "Blacks"), key: \.blacks)
         }
-        Group2(title: tr("Màu", "Color")) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(tr("Màu", "Color")).font(.headline)
+                Spacer()
+                BalanceReset()
+            }
+            .frame(height: 16)
             BalanceRow()
             ToneRow(title: tr("Lạnh – ấm", "Temperature"), key: \.temperature)
             ToneRow(title: tr("Xanh lá – hồng", "Tint"), key: \.tint)
