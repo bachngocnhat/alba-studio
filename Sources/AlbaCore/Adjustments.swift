@@ -1,0 +1,165 @@
+import Foundation
+
+public struct CurvePoint: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public init(_ x: Double, _ y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+public struct GradeZone: Codable, Equatable, Sendable {
+    public var hue = 0.0
+    public var saturation = 0.0
+    public var luminance = 0.0
+    public init(hue: Double = 0, saturation: Double = 0, luminance: Double = 0) {
+        self.hue = hue
+        self.saturation = saturation
+        self.luminance = luminance
+    }
+    func scaled(_ k: Double) -> GradeZone {
+        GradeZone(hue: hue, saturation: saturation * k, luminance: luminance * k)
+    }
+}
+
+public struct Adjustments: Codable, Equatable, Sendable {
+    public var exposure = 0.0
+    public var contrast = 0.0
+    public var highlights = 0.0
+    public var shadows = 0.0
+    public var whites = 0.0
+    public var blacks = 0.0
+    public var temperature = 0.0
+    public var tint = 0.0
+    public var vibrance = 0.0
+    public var saturation = 0.0
+    public var clarity = 0.0
+    public var texture = 0.0
+    public var dehaze = 0.0
+    public var sharpness = 0.0
+    public var grain = 0.0
+    public var grainSize = 25.0
+    public var vignette = 0.0
+    public var hue = [Double](repeating: 0, count: 8)
+    public var bandSaturation = [Double](repeating: 0, count: 8)
+    public var bandLuminance = [Double](repeating: 0, count: 8)
+    public var parametric = [Double](repeating: 0, count: 4)
+    public var primaryHue = [Double](repeating: 0, count: 3)
+    public var primarySaturation = [Double](repeating: 0, count: 3)
+    public var gradeShadow = GradeZone()
+    public var gradeMidtone = GradeZone()
+    public var gradeHighlight = GradeZone()
+    public var gradeGlobal = GradeZone()
+    public var gradeBalance = 0.0
+    public var curve: [CurvePoint] = []
+    public var curveRed: [CurvePoint] = []
+    public var curveGreen: [CurvePoint] = []
+    public var curveBlue: [CurvePoint] = []
+    public var curveAmount = 1.0
+    public var grayscale = false
+
+    public init() {}
+
+    public static let toneKeys: [WritableKeyPath<Adjustments, Double>] = [
+        \.exposure, \.contrast, \.highlights, \.shadows, \.whites, \.blacks,
+        \.temperature, \.tint, \.vibrance, \.saturation, \.clarity, \.texture,
+        \.dehaze, \.sharpness, \.grain, \.vignette
+    ]
+
+    static let bandKeys: [WritableKeyPath<Adjustments, [Double]>] = [
+        \.hue, \.bandSaturation, \.bandLuminance, \.parametric, \.primaryHue, \.primarySaturation
+    ]
+
+    public func scaled(_ k: Double) -> Adjustments {
+        var r = self
+        for key in Self.toneKeys { r[keyPath: key] *= k }
+        for key in Self.bandKeys { r[keyPath: key] = r[keyPath: key].map { $0 * k } }
+        r.gradeShadow = gradeShadow.scaled(k)
+        r.gradeMidtone = gradeMidtone.scaled(k)
+        r.gradeHighlight = gradeHighlight.scaled(k)
+        r.gradeGlobal = gradeGlobal.scaled(k)
+        r.curveAmount = curveAmount * k
+        r.grayscale = grayscale && k > 0.5
+        return r
+    }
+
+    public func adding(_ o: Adjustments) -> Adjustments {
+        var r = self
+        for key in Self.toneKeys { r[keyPath: key] += o[keyPath: key] }
+        return r
+    }
+
+    public static func resolve(auto: Adjustments?, preset: Adjustments?, presetReplacesAuto: Bool, manual: Adjustments) -> Adjustments {
+        var base = preset ?? Adjustments()
+        if let auto {
+            for key in toneKeys {
+                let p = base[keyPath: key]
+                if presetReplacesAuto && p != 0 { continue }
+                base[keyPath: key] = p + auto[keyPath: key]
+            }
+        }
+        if manual.grainSize != 25 { base.grainSize = manual.grainSize }
+        var r = base.adding(manual)
+        r.grayscale = base.grayscale || manual.grayscale
+        r.exposure = min(max(r.exposure, -5), 5)
+        for key in toneKeys where key != \Adjustments.exposure {
+            r[keyPath: key] = min(max(r[keyPath: key], -100), 100)
+        }
+        return r
+    }
+}
+
+public enum LevelMode: String, Codable, CaseIterable, Sendable { case off, auto, manual }
+
+public struct CropSettings: Codable, Equatable, Sendable {
+    public var ratioWidth = 0.0
+    public var ratioHeight = 0.0
+    public var offsetX = 0.0
+    public var offsetY = 0.0
+    public var zoom = 1.0
+    public init(ratioWidth: Double = 0, ratioHeight: Double = 0) {
+        self.ratioWidth = ratioWidth
+        self.ratioHeight = ratioHeight
+    }
+    public var ratio: Double? { ratioWidth > 0 && ratioHeight > 0 ? ratioWidth / ratioHeight : nil }
+}
+
+public enum FrameKind: String, Codable, CaseIterable, Sendable { case none, border, polaroid, png }
+
+public struct FrameSettings: Codable, Equatable, Sendable {
+    public var kind: FrameKind = .none
+    public var colorHex = "FFFFFF"
+    public var width = 4.0
+    public var templateID: String?
+    public init() {}
+}
+
+public struct EditSettings: Codable, Equatable, Sendable {
+    public var autoEnabled = true
+    public var presetID: String?
+    public var presetAmount = 1.0
+    public var presetReplacesAuto = false
+    public var manual = Adjustments()
+    public var blur = 0.0
+    public var levelMode: LevelMode = .auto
+    public var manualAngle = 0.0
+    public var crop = CropSettings()
+    public var frame = FrameSettings()
+    public init() {}
+}
+
+public struct PhotoAnalysis: Codable, Equatable, Sendable {
+    public var auto = Adjustments()
+    public var detectedAngle: Double?
+    public var levelConfident = false
+    public init() {}
+
+    public func angle(for settings: EditSettings) -> Double {
+        switch settings.levelMode {
+        case .off: return 0
+        case .manual: return settings.manualAngle
+        case .auto: return levelConfident ? (detectedAngle ?? 0) : 0
+        }
+    }
+}

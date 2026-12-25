@@ -1,0 +1,355 @@
+import CoreImage
+import ImageIO
+import UniformTypeIdentifiers
+import XCTest
+@testable import AlbaCore
+
+final class FakeSony: PTPTransport {
+    var log: [UInt16] = []
+    var controls: [(UInt32, UInt16)] = []
+    var queue: [(String, Data)] = []
+    var phase = 0
+    var truncate = false
+    var illegalReads = 0
+
+    static func bytes<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+    static func string(_ s: String) -> Data {
+        var d = Data([UInt8(s.utf16.count + 1)])
+        s.utf16.forEach { d += bytes($0) }
+        return d + bytes(UInt16(0))
+    }
+    static func prop<T: FixedWidthInteger>(_ code: UInt16, _ type: UInt16, _ v: T, list: [T] = [], second: Bool = false) -> Data {
+        var d = bytes(code) + bytes(type) + Data([0, 1]) + bytes(v) + bytes(v)
+        if list.isEmpty { return d + Data([0]) }
+        d += Data([2])
+        for _ in 0..<(second ? 2 : 1) {
+            d += bytes(UInt16(list.count))
+            list.forEach { d += bytes($0) }
+        }
+        return d
+    }
+
+    func properties() -> Data {
+        var d = Data(count: 8)
+        d += Self.prop(0x5007, 4, UInt16(280), list: [180, 280, 400])
+        d += Self.prop(0xD20D, 6, UInt32(1 << 16 | 250), list: [1 << 16 | 250], second: true)
+        d += Self.bytes(UInt16(0xD2F0)) + Self.bytes(UInt16(0xFFFF)) + Data([0, 1]) + Self.string("a") + Self.string("b") + Data([0])
+        d += Self.prop(0xD21E, 6, UInt32(0xFFFFFF))
+        d += Self.prop(0xD218, 1, Int8(76))
+        d += Self.prop(0xD249, 6, UInt32(812))
+        d += Self.prop(0xD213, 2, UInt8(2))
+        d += Self.prop(0xD215, 4, queue.isEmpty ? UInt16(0) : UInt16(0x8000 + queue.count))
+        return d
+    }
+
+    func transact(_ op: UInt16, _ p: [UInt32], out: Data?) async throws -> PTPResponse {
+        log.append(op)
+        switch op {
+        case 0x9201: phase = Int(p[0]); return PTPResponse(code: 0x2001, data: Data(count: 8))
+        case 0x9202: return PTPResponse(code: 0x2001, data: Data([0x2C, 1, 0, 0, 0, 0]))
+        case 0x9209: return PTPResponse(code: 0x2001, data: properties())
+        case 0x9207:
+            let v = UInt16(out![0]) | UInt16(out![1]) << 8
+            controls.append((p[0], v))
+            if p[0] == 0xD2C2 && v == 2 { queue.append(("DSC00009.ARW", Data(repeating: 7, count: 500))) }
+            return PTPResponse(code: 0x2001, data: Data())
+        case 0x1008, 0x1009:
+            guard p[0] == 0xFFFFC001, let f = queue.first else { illegalReads += 1; return PTPResponse(code: 0x2009, data: Data()) }
+            if op == 0x1009 {
+                queue.removeFirst()
+                return PTPResponse(code: 0x2001, data: truncate ? f.1.dropLast(3) : f.1)
+            }
+            var d = Self.bytes(UInt32(0)) + Self.bytes(UInt16(0xB101)) + Self.bytes(UInt16(0)) + Self.bytes(UInt32(f.1.count))
+            d += Data(count: 52 - d.count) + Self.string(f.0)
+            return PTPResponse(code: 0x2001, data: d)
+        default: return PTPResponse(code: 0x2005, data: Data())
+        }
+    }
+}
+
+final class CoreTests: XCTestCase {
+    static let renderer = Renderer()
+    var renderer: Renderer { Self.renderer }
+    var temp: URL!
+
+    override func setUpWithError() throws {
+        temp = FileManager.default.temporaryDirectory.appendingPathComponent("alba-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+    }
+    override func tearDown() { try? FileManager.default.removeItem(at: temp) }
+
+    func info() -> PTPDeviceInfo {
+        var d = FakeSony.bytes(UInt16(100)) + FakeSony.bytes(UInt32(0x11)) + FakeSony.bytes(UInt16(100)) + FakeSony.string("Sony PTP") + FakeSony.bytes(UInt16(0))
+        d += FakeSony.bytes(UInt32(2)) + FakeSony.bytes(UInt16(0x1001)) + FakeSony.bytes(UInt16(0x9201))
+        for _ in 0..<4 { d += FakeSony.bytes(UInt32(0)) }
+        for s in ["Sony Corporation", "ZV-E10", "2.02", "123"] { d += FakeSony.string(s) }
+        return PTPDeviceInfo(d)!
+    }
+
+    func scene(tilt: Double, size: CGSize = CGSize(width: 1500, height: 1000), dim: CGFloat = 1) -> CGImage {
+        let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.translateBy(x: size.width / 2, y: size.height / 2)
+        ctx.rotate(by: tilt * .pi / 180)
+        ctx.setFillColor(red: 0.6 * dim, green: 0.78 * dim, blue: 0.95 * dim, alpha: 1)
+        ctx.fill(CGRect(x: -2000, y: 0, width: 4000, height: 2000))
+        ctx.setFillColor(red: 0.1 * dim, green: 0.25 * dim, blue: 0.35 * dim, alpha: 1)
+        ctx.fill(CGRect(x: -2000, y: -2000, width: 4000, height: 2000))
+        return ctx.makeImage()!
+    }
+
+    func write(_ image: CGImage, _ name: String, type: UTType = .jpeg) -> URL {
+        let url = temp.appendingPathComponent(name)
+        let d = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(d, image, [kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [400]]] as CFDictionary)
+        CGImageDestinationFinalize(d)
+        return url
+    }
+
+    func testSonyFlow() async throws {
+        let cam = FakeSony()
+        let i = info()
+        XCTAssertEqual(i.model, "ZV-E10")
+        XCTAssertTrue(i.operations.contains(SonyRemote.connectOperation))
+        let remote = SonyRemote(transport: cam, info: i, warmup: 0)
+        try await remote.connect()
+        XCTAssertEqual(cam.log, [0x9201, 0x9201, 0x9202, 0x9201])
+        let none = try await remote.poll()
+        XCTAssertTrue(none.isEmpty)
+        XCTAssertEqual(cam.illegalReads, 0)
+        cam.queue = [("DSC00001.ARW", Data(repeating: 1, count: 900)), ("DSC00001.JPG", Data(repeating: 2, count: 90))]
+        let two = try await remote.poll()
+        XCTAssertEqual(two.map(\.name), ["DSC00001.ARW", "DSC00001.JPG"])
+        XCTAssertEqual(two[0].data.count, 900)
+        try await remote.shoot()
+        XCTAssertEqual(cam.controls.map(\.0), [0xD2C1, 0xD2C2, 0xD2C2, 0xD2C1])
+        XCTAssertEqual(cam.controls.map(\.1), [2, 2, 1, 1])
+        let shot = try await remote.poll()
+        XCTAssertEqual(shot.first?.name, "DSC00009.ARW")
+        let s = await remote.status
+        XCTAssertEqual(s.battery, 76)
+        XCTAssertEqual(s.remainingShots, 812)
+        XCTAssertEqual(s.iso, "Tự động")
+        XCTAssertEqual(s.shutter, "1/250")
+        XCTAssertEqual(s.aperture, "f/2.8")
+        cam.queue = [("X.ARW", Data(count: 50))]
+        cam.truncate = true
+        do { _ = try await remote.poll(); XCTFail("truncated file accepted") } catch {}
+    }
+
+    func testWire() {
+        let c = PTPWire.command(0x9201, 5, [1, 0, 0])
+        XCTAssertEqual([UInt8](c.prefix(12)), [24, 0, 0, 0, 1, 0, 1, 0x92, 5, 0, 0, 0])
+        let ok = Data([12, 0, 0, 0, 3, 0, 1, 0x20, 5, 0, 0, 0])
+        XCTAssertEqual(PTPWire.decode(Data([9, 9]), ok, operation: 1)?.data, Data([9, 9]))
+        XCTAssertEqual(PTPWire.decode(ok, Data([9]), operation: 1)?.code, 0x2001)
+        XCTAssertNil(PTPWire.decode(Data(), Data(), operation: 1))
+        for n in 0..<60 { _ = SonyProperties.parse(FakeSony().properties().prefix(n)); _ = PTPDeviceInfo(Data(repeating: 0xFF, count: n)) }
+    }
+
+    func testRealPreset() throws {
+        guard let path = ProcessInfo.processInfo.environment["ALBA_PRESET"] else { throw XCTSkip("no preset") }
+        for ext in ["CleanBlueFujifilm.xmp", "Clean Blue Fujifilm.dng"] {
+            let p = try XMPPreset.parse(Data(contentsOf: URL(fileURLWithPath: path).appendingPathComponent(ext)), fallbackName: "Clean Blue Fujifilm")
+            XCTAssertEqual(p.name, "Clean Blue Fujifilm")
+            XCTAssertEqual(p.adjustments.exposure, 0.10)
+            XCTAssertEqual(p.adjustments.contrast, -37)
+            XCTAssertEqual(p.adjustments.hue[3], 58)
+            XCTAssertEqual(p.adjustments.bandSaturation[2], -100)
+            XCTAssertEqual(p.adjustments.curve, [CurvePoint(0, 0), CurvePoint(126, 122), CurvePoint(246, 232)])
+            XCTAssertEqual(p.adjustments.gradeHighlight.saturation, 18)
+            XCTAssertEqual(p.ignored, ["Làm nét", "Khử nhiễu"])
+        }
+        let dng = URL(fileURLWithPath: path).appendingPathComponent("Clean Blue Fujifilm.dng")
+        let image = try ImageLoader.load(dng, maxPixel: 600)
+        XCTAssertEqual(max(image.extent.width, image.extent.height), 600, accuracy: 2)
+    }
+
+    func testStacking() {
+        var auto = Adjustments(), preset = Adjustments(), manual = Adjustments()
+        auto.exposure = 1; auto.shadows = 20
+        preset.exposure = 0.1; preset.contrast = -37
+        manual.exposure = 0.2
+        let stacked = Adjustments.resolve(auto: auto, preset: preset, presetReplacesAuto: false, manual: manual)
+        XCTAssertEqual(stacked.exposure, 1.3, accuracy: 1e-9)
+        let replaced = Adjustments.resolve(auto: auto, preset: preset, presetReplacesAuto: true, manual: manual)
+        XCTAssertEqual(replaced.exposure, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(replaced.shadows, 20)
+    }
+
+    func testNeutralColorIsIdentity() {
+        for v in stride(from: Float(0), through: 1, by: 0.05) {
+            let c = SIMD3(ColorBaker.toLinear(v), ColorBaker.toLinear(v * 0.5), ColorBaker.toLinear(v * 0.2))
+            let r = ColorBaker.apply(c, Adjustments())
+            XCTAssertEqual(r.x, v, accuracy: 0.002)
+            XCTAssertEqual(r.y, v * 0.5, accuracy: 0.002)
+        }
+    }
+
+    func testSlidersAreMonotonic() {
+        for key in [\Adjustments.contrast, \.highlights, \.shadows, \.whites, \.blacks, \.dehaze] {
+            for amount in [-100.0, 100] {
+                var a = Adjustments()
+                a[keyPath: key] = amount
+                var last: Float = -1
+                for i in 0...200 {
+                    let v = ColorBaker.apply(SIMD3(repeating: ColorBaker.toLinear(Float(i) / 200)), a).y
+                    XCTAssertGreaterThanOrEqual(v, last - 0.0005, "\(key) \(amount) \(i)")
+                    last = v
+                }
+            }
+        }
+    }
+
+    func testRenderedIdentity() throws {
+        let base = CIImage(cgImage: scene(tilt: 0, size: CGSize(width: 300, height: 200)))
+        var s = EditSettings()
+        s.autoEnabled = false
+        s.levelMode = .off
+        let out = renderer.cgImage(renderer.render(base, RenderRequest(settings: s, analysis: PhotoAnalysis())))!
+        XCTAssertEqual(out.width, 300)
+        let p = Analyzer.pixels(CIImage(cgImage: out), longEdge: 300, context: renderer.context)
+        XCTAssertEqual(ColorBaker.toGamma(p[150 * 300 + 150].x), 0.1, accuracy: 0.03)
+        XCTAssertEqual(ColorBaker.toGamma(p[20 * 300 + 150].z), 0.95, accuracy: 0.03)
+    }
+
+    func testLUT() throws {
+        var text = "TITLE \"t\"\nLUT_3D_SIZE 2\n"
+        for b in 0..<2 { for g in 0..<2 { for r in 0..<2 { text += "\(b) \(g) \(r)\n" } } }
+        let lut = try CubeLUT(text: text)
+        let c = lut.sample(SIMD3(0.2, 0.5, 0.9))
+        XCTAssertEqual(c.x, 0.9, accuracy: 1e-5)
+        XCTAssertEqual(c.z, 0.2, accuracy: 1e-5)
+        XCTAssertThrowsError(try CubeLUT(text: "LUT_3D_SIZE 2\n0 0 0"))
+    }
+
+    func testAutoBrightensAndDarkens() {
+        let dark = Analyzer.autoTone(CIImage(cgImage: scene(tilt: 0, dim: 0.25)), context: renderer.context)
+        XCTAssertGreaterThan(dark.exposure, 0.8)
+        let bright = Analyzer.autoTone(pixels: (0..<1000).map { SIMD3(repeating: 0.6 + Float($0) / 1000) })
+        XCTAssertLessThan(bright.exposure, -0.5)
+    }
+
+    func testHorizonIsCorrected() throws {
+        for tilt in [-5.0, 3.0] {
+            let base = CIImage(cgImage: scene(tilt: tilt))
+            let h = Analyzer.horizon(base, context: renderer.context)
+            XCTAssertEqual(abs(h.angle ?? 0), abs(tilt), accuracy: 0.5)
+            XCTAssertTrue(h.confident)
+            var s = EditSettings()
+            s.autoEnabled = false
+            var a = PhotoAnalysis()
+            a.detectedAngle = h.angle
+            a.levelConfident = true
+            let fixed = Analyzer.horizon(renderer.develop(base, RenderRequest(settings: s, analysis: a)), context: renderer.context)
+            XCTAssertEqual(fixed.angle ?? 0, 0, accuracy: 0.5, "tilt \(tilt), detected \(String(describing: h.angle))")
+        }
+        XCTAssertFalse(Analyzer.horizon(CIImage(cgImage: scene(tilt: 25)), context: renderer.context).confident)
+    }
+
+    func testCropStaysInsideImage() {
+        let size = CGSize(width: 6000, height: 4000)
+        for angle in [-8.0, 0, 5] {
+            for r in [(1.0, 1.0), (4, 5), (16, 9), (0, 0)] {
+                for o in [-1.0, 0, 1] {
+                    var c = CropSettings(ratioWidth: r.0, ratioHeight: r.1)
+                    c.offsetX = o; c.offsetY = -o; c.zoom = 1.3
+                    let g = CropGeometry.solve(image: size, angleDegrees: angle, crop: c)
+                    XCTAssertEqual(g.size.width / g.size.height, r.0 == 0 ? 1.5 : r.0 / r.1, accuracy: 0.001)
+                    for p in g.corners { XCTAssertTrue(CGRect(origin: .zero, size: size).insetBy(dx: -0.01, dy: -0.01).contains(p), "\(p)") }
+                }
+            }
+        }
+    }
+
+    func framePNG() -> URL {
+        let ctx = CGContext(data: nil, width: 1000, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: 1000, height: 1200))
+        ctx.clear(CGRect(x: 100, y: 300, width: 800, height: 800))
+        return write(ctx.makeImage()!, "khung.png", type: .png)
+    }
+
+    func testPNGFrameAutoCrops() throws {
+        let store = FrameStore(folder: temp.appendingPathComponent("frames"))
+        let t = try store.importPNG(framePNG())
+        XCTAssertEqual(t.slotRatio!, 1, accuracy: 0.02)
+        XCTAssertEqual(t.slots[0].minY, 100.0 / 1200, accuracy: 0.01)
+        var s = EditSettings()
+        s.autoEnabled = false; s.levelMode = .off; s.frame.kind = .png; s.frame.templateID = t.id
+        let r = RenderRequest(settings: s, analysis: PhotoAnalysis(), template: t, frameImage: CIImage(contentsOf: store.url(t)))
+        let out = renderer.render(CIImage(cgImage: scene(tilt: 0)), r)
+        XCTAssertEqual(out.extent.width / out.extent.height, 1000.0 / 1200, accuracy: 0.01)
+        let small = Analyzer.pixels(out, longEdge: 120, context: renderer.context)
+        let mid = small[60 * 100 + 50], bottom = small[112 * 100 + 50]
+        XCTAssertLessThan(mid.x, 0.9)
+        XCTAssertGreaterThan(bottom.x, 0.9)
+        XCTAssertLessThan(bottom.y, 0.05)
+        XCTAssertThrowsError(try store.importPNG(write(scene(tilt: 0), "duc.png", type: .png)))
+    }
+
+    func testExportAndSidecar() throws {
+        let src = write(scene(tilt: 0), "a.jpg")
+        var s = EditSettings()
+        s.crop = CropSettings(ratioWidth: 1, ratioHeight: 1)
+        s.levelMode = .off
+        s.manual.grain = 40; s.blur = 10; s.manual.vignette = -40; s.manual.clarity = 20
+        s.frame.kind = .border
+        let r = RenderRequest(settings: s, analysis: PhotoAnalysis(), preset: Preset.builtIns[1])
+        for format in ExportFormat.allCases {
+            var o = ExportOptions()
+            o.format = format; o.longEdge = 500
+            let out = temp.appendingPathComponent("o." + format.ext)
+            try Exporter.export(src, request: r, options: o, to: out, renderer: renderer)
+            let i = ImageLoader.info(out)
+            XCTAssertEqual(i.width, 500)
+            XCTAssertEqual(i.height, 500)
+            XCTAssertEqual(i.iso, 400)
+        }
+        let raw = temp.appendingPathComponent("b.arw")
+        try FileManager.default.copyItem(at: src, to: raw)
+        XCTAssertTrue(try Sidecar.write(for: raw, request: r, replace: false))
+        XCTAssertFalse(try Sidecar.write(for: raw, request: r, replace: false))
+        let back = try XMPPreset.parse(Data(contentsOf: Sidecar.url(for: raw)), fallbackName: "b")
+        XCTAssertEqual(back.adjustments.contrast, r.adjustments.contrast.rounded())
+        XCTAssertEqual(back.adjustments.gradeShadow.hue, 210)
+        XCTAssertTrue(try String(contentsOf: Sidecar.url(for: raw), encoding: .utf8).contains("CropLeft=\"0.166667\""))
+    }
+
+    func testNamesBackupWatcherSession() throws {
+        XCTAssertEqual(FileNaming.expand("{phien}_{so}_{goc}", session: "Lan/Huy", original: "DSC1.ARW", date: Date(), number: 7), "Lan-Huy_0007_DSC1")
+        let f = write(scene(tilt: 0, size: CGSize(width: 60, height: 40)), "a.jpg")
+        XCTAssertEqual(FileNaming.unique(temp, "a", "jpg").lastPathComponent, "a-2.jpg")
+        let disk = temp.appendingPathComponent("disk")
+        XCTAssertThrowsError(try Backup.copy(f, to: disk, session: "s"))
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
+        try Backup.copy(f, to: disk, session: "s")
+        try Backup.copy(f, to: disk, session: "s")
+        try Data([1]).write(to: disk.appendingPathComponent("s/a.jpg"))
+        XCTAssertThrowsError(try Backup.copy(f, to: disk, session: "s"))
+
+        let w = FolderWatcher(folder: temp)
+        XCTAssertTrue(w.scan().isEmpty)
+        let n = temp.appendingPathComponent("moi.jpg")
+        try Data(count: 10).write(to: n)
+        XCTAssertTrue(w.scan().isEmpty)
+        try Data(count: 20).write(to: n)
+        XCTAssertTrue(w.scan().isEmpty)
+        XCTAssertEqual(w.scan().map(\.lastPathComponent), ["moi.jpg"])
+        XCTAssertTrue(w.scan().isEmpty)
+
+        let folder = temp.appendingPathComponent("ss")
+        var s = Session(name: "ss", folder: folder)
+        s.photos = [Photo(url: s.originals.appendingPathComponent("x.arw"), originalName: "x.arw", source: .camera, settings: EditSettings())]
+        try s.save()
+        let moved = temp.appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: folder, to: moved)
+        XCTAssertEqual(try Session.load(moved).photos[0].path, moved.path + "/Originals/x.arw")
+    }
+
+    func testBakeSpeed() {
+        var a = Adjustments()
+        a.contrast = 20; a.hue[3] = 20; a.vibrance = 10; a.shadows = 20
+        measure { _ = ColorBaker.bake(a) }
+    }
+}
