@@ -15,7 +15,7 @@ extension AppModel {
         showOriginal = false
         compare = .off
         spotting = true
-        say(tr("Bấm vào mụn để xóa, bấm lại vòng tròn để bỏ. ⌘ + lăn chuột để đổi cỡ.", "Click a blemish to remove it, click its circle to undo. ⌘ + scroll changes the size."))
+        say(tr("Bấm vào mụn để xóa, bấm lại vòng tròn để bỏ. Phím [ và ] để đổi cỡ.", "Click a blemish to remove it, click its circle to undo. [ and ] change the size."))
     }
 
     func stopSpotting() { if spotting { spotting = false } }
@@ -76,7 +76,7 @@ struct SpotGroup: View {
                 .disabled(!model.canBalance)
             if model.spotting && model.canBalance {
                 SliderFace(title: tr("Cỡ chấm", "Size"), value: model.spotSize, range: 0...100, reset: 50, format: "%.0f") { model.spotSize = $0 }.equatable()
-                    .help(tr("⌘ + lăn chuột trên ảnh để đổi cỡ", "⌘ + scroll over the photo to change the size"))
+                    .help(tr("Nhấn [ để nhỏ lại, ] để to ra", "Press [ for smaller, ] for larger"))
             }
         }
     }

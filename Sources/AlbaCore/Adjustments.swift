@@ -182,6 +182,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var frame = FrameSettings()
     public var balance: BalanceMark?
     private var skinAmount: Double?
+    private var eyesAmount: Double?
+    private var teethAmount: Double?
     private var healing: [Spot]?
     public var spots: [Spot] {
         get { healing ?? [] }
@@ -190,6 +192,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var skin: Double {
         get { skinAmount ?? 0 }
         set { skinAmount = newValue > 0 ? newValue : nil }
+    }
+    public var eyes: Double {
+        get { eyesAmount ?? 0 }
+        set { eyesAmount = newValue > 0 ? newValue : nil }
+    }
+    public var teeth: Double {
+        get { teethAmount ?? 0 }
+        set { teethAmount = newValue > 0 ? newValue : nil }
     }
     public init() {}
 
@@ -212,6 +222,7 @@ public struct PhotoAnalysis: Codable, Equatable, Sendable {
     public var detectedAngle: Double?
     public var levelConfident = false
     public var faces: [FaceMark]?
+    public var needsFaces: Bool { faces?.contains { $0.parts?.teeth == nil } ?? true }
     public init() {}
 
     public func angle(for settings: EditSettings) -> Double {

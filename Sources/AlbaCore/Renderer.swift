@@ -55,6 +55,7 @@ public final class Renderer {
     private var captions: [(ShotCaption.Key, CIImage)] = []
     private let lock = NSLock()
     private let skin = SkinSmoother()
+    private let details = FaceDetailer()
 
     public init() {
         context = CIContext(options: [.workingColorSpace: ImageLoader.linearSpace, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
@@ -128,6 +129,9 @@ public final class Renderer {
         image = applyCube(gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r, n), n).cropped(to: rect)
         if r.settings.skin > 0, let faces = r.analysis.faces {
             image = skin.apply(image, before: before, faces: faces, amount: r.settings.skin / 100, size: size, transform: g.transform)
+        }
+        if r.settings.eyes > 0 || r.settings.teeth > 0, let faces = r.analysis.faces {
+            image = details.apply(image, before: before, faces: faces, eyes: r.settings.eyes / 100, teeth: r.settings.teeth / 100, size: size, transform: g.transform)
         }
         image = detail(image, long * 0.012, a.clarity / 100 * 0.55)
         image = detail(image, long * 0.0018, a.texture / 100 * 0.8)

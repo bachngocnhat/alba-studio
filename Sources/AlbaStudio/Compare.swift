@@ -25,6 +25,8 @@ extension RenderRequest {
         r.settings.manual = Adjustments()
         r.settings.blur = 0
         r.settings.skin = 0
+        r.settings.eyes = 0
+        r.settings.teeth = 0
         r.settings.spots = []
         r.preset = nil
         r.lut = nil
@@ -41,7 +43,11 @@ final class HoldKey {
         guard monitor == nil else { return }
         var down = false
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
-            if e.type == .keyDown, ((123...126).contains(e.keyCode) || e.keyCode == 53 || Shortcut(e.keyCode, shift: e.modifierFlags.contains(.shift)) != nil) {
+            if e.type == .keyDown, e.keyCode == 0, e.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+               e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(e.window?.firstResponder is NSTextView) {
+                return MainActor.assumeIsolated { press(0, false, false, e.isARepeat) } ? nil : e
+            }
+            if e.type == .keyDown, ((123...126).contains(e.keyCode) || [53, 33, 30].contains(e.keyCode) || Shortcut(e.keyCode, shift: e.modifierFlags.contains(.shift)) != nil) {
                 let first = e.window?.firstResponder
                 guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]), e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(first is NSTextView) else { return e }
                 return MainActor.assumeIsolated { press(e.keyCode, first is NSSlider, e.modifierFlags.contains(.shift), e.isARepeat) } ? nil : e

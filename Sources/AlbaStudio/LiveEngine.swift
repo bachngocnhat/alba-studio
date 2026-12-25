@@ -375,9 +375,9 @@ final class PhotoCanvas: NSView {
     }
     private let circles = CAShapeLayer()
     var marks: [Mark] = [] { didSet { if marks != oldValue { updateCircles() } } }
-    var brush: CGFloat = 0 { didSet { if brush != oldValue { window?.invalidateCursorRects(for: self) } } }
+    var brush: CGFloat = 0 { didSet { if brush != oldValue { showBrush() } } }
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
-    private(set) var imageRect = CGRect.zero
+    private(set) var imageRect = CGRect.zero { didSet { if brush > 0, imageRect.width != oldValue.width { showBrush() } } }
     private(set) var contentSize = CGSize.zero
     private var center = CGPoint(x: 0.5, y: 0.5)
     private var dragStart: NSPoint?
@@ -387,7 +387,6 @@ final class PhotoCanvas: NSView {
     var split: CGFloat = 0.5 { didSet { if split != oldValue { updateDivider() } } }
     var picking = false { didSet { if picking != oldValue { window?.invalidateCursorRects(for: self) } } }
     var onPick: ((CGPoint) -> Void)?
-    var onBrush: ((CGFloat) -> Void)?
     var onSplit: ((CGFloat, Bool) -> Void)?
     var onPan: ((CGPoint) -> Void)?
     var onDrag: ((CGSize, Bool) -> Void)?
@@ -435,8 +434,16 @@ final class PhotoCanvas: NSView {
         circles.path = p
     }
 
+    private func showBrush() {
+        guard let window else { return }
+        window.invalidateCursorRects(for: self)
+        guard picking, brush > 0, window.isKeyWindow, let content = window.contentView else { return }
+        let p = window.mouseLocationOutsideOfEventStream
+        if content.hitTest(content.superview?.convert(p, from: nil) ?? p) === self { brushCursor.set() }
+    }
+
     private var brushCursor: NSCursor {
-        let r = min(max(brush * imageRect.width / scale, 3), 120), side = ceil(r * 2 + 4)
+        let r = min(max(brush * imageRect.width / scale, 3), 256), side = ceil(r * 2 + 4)
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             let path = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
             NSColor.black.withAlphaComponent(0.6).setStroke()
@@ -586,10 +593,6 @@ final class PhotoCanvas: NSView {
         if event.modifierFlags.contains(.command) {
             let precise = event.hasPreciseScrollingDeltas
             let d = event.scrollingDeltaY * (!precise && event.isDirectionInvertedFromDevice ? -1 : 1)
-            if picking && brush > 0 {
-                if d != 0 { onBrush?(min(max(d * (precise ? 0.4 : 4), -12), 12)) }
-                return
-            }
             if d != 0 { zoom(exp(min(max(d * (precise ? 0.006 : 0.12), -0.5), 0.5)), event) }
             return
         }

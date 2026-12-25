@@ -562,6 +562,130 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(s)).skin, 60)
     }
 
+    func testEyesAndTeethChangeAlone() throws {
+        var s = EditSettings()
+        s.autoEnabled = false
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(s), as: UTF8.self).contains("teeth"))
+        s.eyes = 90
+        s.teeth = 60
+        XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(s)), s)
+        let n = 800
+        func oval(_ x: Double, _ y: Double, _ a: Double, _ b: Double) -> [CGPoint] {
+            (0..<24).map { i in CGPoint(x: (x + a * cos(Double(i) / 12 * .pi)) / Double(n), y: (y + b * sin(Double(i) / 12 * .pi)) / Double(n)) }
+        }
+        func scene(open: Bool) -> CIImage {
+            var px = [Float](repeating: 1, count: n * n * 4)
+            for j in 0..<n { for i in 0..<n {
+                let x = Double(i), y = Double(n - 1 - j)
+                var c: (Float, Float, Float) = (0.45, 0.3, 0.22)
+                for ex in [300.0, 500.0] {
+                    if hypot((x - ex) / 50, (y - 500) / 22) < 1 { c = (0.3, 0.29, 0.28) }
+                    if hypot(x - ex, y - 500) < 20 { c = (0.05, 0.035, 0.02) }
+                }
+                if hypot((x - 400) / 80, (y - 280) / 36) < 1 { c = (0.4, 0.12, 0.12) }
+                if open && hypot((x - 400) / 55, (y - 280) / 14) < 1 { c = (0.32, 0.29, 0.2) }
+                let k = (j * n + i) * 4
+                px[k] = c.0; px[k + 1] = c.1; px[k + 2] = c.2
+            } }
+            return CIImage(bitmapData: px.withUnsafeBytes { Data($0) }, bytesPerRow: n * 16, size: CGSize(width: n, height: n), format: .RGBAf, colorSpace: ImageLoader.linearSpace)
+        }
+        var mark = FaceMark(outline: oval(400, 400, 220, 280), holes: [], height: 0.6, skin: [0.45, 0.3, 0.22])
+        mark.parts = FaceParts(eyes: [oval(300, 500, 50, 22), oval(500, 500, 50, 22)], pupils: [CGPoint(x: 0.375, y: 0.625), CGPoint(x: 0.625, y: 0.625)],
+                               lips: oval(400, 280, 80, 36), mouth: oval(400, 280, 55, 14))
+        let r = Renderer()
+        func find(_ image: CIImage) -> TeethMark {
+            Analyzer.teeth(mark.parts!.lips.map { CGPoint(x: $0.x * Double(n), y: $0.y * Double(n)) }, mark.parts!.mouth.map { CGPoint(x: $0.x * Double(n), y: $0.y * Double(n)) }, image, [0.45, 0.3, 0.22], r.context)
+        }
+        XCTAssertEqual(find(scene(open: false)), .none)
+        let teeth = find(scene(open: true))
+        mark.parts?.teeth = teeth
+        XCTAssertGreaterThan(mark.parts?.teeth?.width ?? 0, 0)
+        var analysis = PhotoAnalysis()
+        analysis.faces = [mark]
+        func color(_ image: CIImage, _ eyes: Double, _ teeth: Double, _ x: Int, _ y: Int) throws -> [Int] {
+            s.eyes = eyes
+            s.teeth = teeth
+            let cg = try XCTUnwrap(r.cgImage(r.render(image, RenderRequest(settings: s, analysis: analysis)))), d = try XCTUnwrap(cg.dataProvider?.data as Data?)
+            return (0..<3).map { Int(d[(n - 1 - y) * cg.bytesPerRow + x * 4 + $0]) }
+        }
+        let open = scene(open: true), shut = scene(open: false)
+        let tooth = try color(open, 0, 0, 400, 280), white = try color(open, 0, 90, 400, 280)
+        XCTAssertGreaterThan(white[2], tooth[2] + 10)
+        XCTAssertLessThan(white[0] - white[2], tooth[0] - tooth[2])
+        XCTAssertGreaterThan(try color(open, 90, 0, 338, 500)[1], try color(open, 0, 0, 338, 500)[1] + 5)
+        XCTAssertGreaterThan(try color(open, 90, 0, 300, 490)[0], try color(open, 0, 0, 300, 490)[0])
+        for (x, y) in [(400, 250), (300, 540), (400, 400), (20, 20)] { XCTAssertEqual(try color(open, 90, 90, x, y), try color(open, 0, 0, x, y)) }
+        XCTAssertEqual(try color(shut, 0, 90, 400, 280), try color(shut, 0, 0, 400, 280))
+        let both = try color(open, 90, 90, 400, 280)
+        for (i, v) in white.enumerated() { XCTAssertEqual(both[i], v, accuracy: 1) }
+        func shrunk(_ p: [CGPoint], _ x: Double, _ y: Double) -> [CGPoint] { p.map { CGPoint(x: $0.x * 0.25 + x, y: $0.y * 0.25 + y) } }
+        var crowd = CIImage(color: CIColor(red: 0.45, green: 0.3, blue: 0.22, colorSpace: ImageLoader.linearSpace)!).cropped(to: CGRect(x: 0, y: 0, width: n, height: n))
+        analysis.faces = []
+        for i in 0..<8 {
+            let x = Double(i % 4) * 0.25, y = Double(i / 4) * 0.25, at = CGAffineTransform(scaleX: 0.25, y: 0.25).concatenating(CGAffineTransform(translationX: x * Double(n), y: y * Double(n)))
+            crowd = open.transformed(by: at).composited(over: crowd)
+            var f = FaceMark(outline: shrunk(mark.outline, x, y), holes: [], height: 0.15, skin: mark.skin)
+            f.parts = FaceParts(eyes: mark.parts!.eyes.map { shrunk($0, x, y) }, pupils: shrunk(mark.parts!.pupils, x, y), lips: shrunk(mark.parts!.lips, x, y), mouth: shrunk(mark.parts!.mouth, x, y))
+            f.parts?.teeth = mark.parts?.teeth.map { t in
+                var t = t
+                t.box = CGRect(x: t.box.minX * 0.25 + x, y: t.box.minY * 0.25 + y, width: t.box.width * 0.25, height: t.box.height * 0.25)
+                return t
+            }
+            analysis.faces?.append(f)
+        }
+        crowd = r.materialize(crowd.cropped(to: CGRect(x: 0, y: 0, width: n, height: n)))
+        for skin in [0.0, 90] {
+            s.skin = skin
+            for i in 0..<8 { XCTAssertGreaterThan(try color(crowd, 0, 0, (i % 4) * 200 + 100, (i / 4) * 200 + 100)[0], 100, "smoothing \(skin) face \(i)") }
+            for i in 0..<8 {
+                let x = (i % 4) * 200, y = (i / 4) * 200
+                XCTAssertGreaterThan(try color(crowd, 90, 90, x + 100, y + 70)[2], try color(crowd, 0, 0, x + 100, y + 70)[2] + 5)
+                XCTAssertGreaterThan(try color(crowd, 90, 90, x + 100, y + 150)[0], 100)
+            }
+        }
+    }
+
+    func testWhiteningStaysOffTheLips() throws {
+        let w = 600, h = 400, r = Renderer()
+        func oval(_ a: Double, _ b: Double) -> [CGPoint] { (0..<24).map { i in CGPoint(x: 300 + a * cos(Double(i) / 12 * .pi), y: 200 + b * sin(Double(i) / 12 * .pi)) } }
+        let kinds: [(String, (Float, Float, Float), (Float, Float, Float))] = [
+            ("red", (0.4, 0.1, 0.1), (0.42, 0.38, 0.26)), ("natural", (0.36, 0.18, 0.15), (0.42, 0.38, 0.26)), ("pale", (0.42, 0.26, 0.21), (0.45, 0.42, 0.31)), ("shade", (0.09, 0.035, 0.03), (0.1, 0.09, 0.065))
+        ]
+        for (name, lip, tooth) in kinds {
+            var px = [Float](repeating: 1, count: w * h * 4), lips: [Int] = [], teeth: [Int] = []
+            for j in 0..<h { for i in 0..<w {
+                let x = Double(i) - 300, y = Double(h - 1 - j) - 200, k = j * w + i
+                var c: (Float, Float, Float) = (0.45, 0.3, 0.22)
+                if hypot(x / 180, y / 80) < 1 { c = lip; if hypot(x / 172, y / 74) < 1 && hypot(x / 146, y / 52) > 1 { lips.append(k) } }
+                if hypot(x / 140, y / 46) < 1 { c = (0.02, 0.006, 0.005) }
+                if hypot(x / 125, y / 34) < 1 { c = abs(i % 40) < 2 ? (0.12, 0.08, 0.06) : tooth; if hypot(x / 115, y / 28) < 1 && (6...34).contains(i % 40) { teeth.append(k) } }
+                if hypot((x - 40) / 22, (y + 63) / 5) < 1 || hypot((x + 50) / 16, (y - 62) / 4) < 1 { c = (lip.0 + 0.3, lip.1 + 0.32, lip.2 + 0.32) }
+                px[k * 4] = c.0; px[k * 4 + 1] = c.1; px[k * 4 + 2] = c.2
+            } }
+            let image = CIImage(bitmapData: px.withUnsafeBytes { Data($0) }, bytesPerRow: w * 16, size: CGSize(width: w, height: h), format: .RGBAf, colorSpace: ImageLoader.linearSpace)
+            for shift in [0.0, 6] {
+                let outer = oval(180, 80), inner = oval(140, 46).map { CGPoint(x: $0.x + shift, y: $0.y + shift) }
+                func unit(_ p: [CGPoint]) -> [CGPoint] { p.map { CGPoint(x: $0.x / Double(w), y: $0.y / Double(h)) } }
+                var f = FaceMark(outline: unit(oval(280, 190)), holes: [], height: 0.6, skin: [0.45, 0.3, 0.22])
+                f.parts = FaceParts(lips: unit(outer), mouth: unit(inner))
+                f.parts?.teeth = Analyzer.teeth(outer, inner, image, [0.45, 0.3, 0.22], r.context)
+                var a = PhotoAnalysis()
+                a.faces = [f]
+                func data(_ v: Double) throws -> (Data, Int) {
+                    var s = EditSettings()
+                    s.autoEnabled = false
+                    s.teeth = v
+                    let cg = try XCTUnwrap(r.cgImage(r.render(image, RenderRequest(settings: s, analysis: a))))
+                    return (try XCTUnwrap(cg.dataProvider?.data as Data?), cg.bytesPerRow)
+                }
+                let (before, row) = try data(0), after = try data(90).0
+                func moved(_ k: Int) -> Int { (0..<3).map { abs(Int(after[k / w * row + k % w * 4 + $0]) - Int(before[k / w * row + k % w * 4 + $0])) }.max()! }
+                XCTAssertEqual(lips.filter { moved($0) > 2 }.count, 0, "\(name) lips, shift \(shift)")
+                XCTAssertGreaterThan(Double(teeth.filter { moved($0) > 3 }.count) / Double(teeth.count), 0.9, "\(name) teeth, shift \(shift)")
+            }
+        }
+    }
+
     func testSkinSmoothingOnlyChangesTheFace() throws {
         let n = 600
         var px = [Float](repeating: 1, count: n * n * 4)

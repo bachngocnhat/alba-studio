@@ -351,15 +351,28 @@ struct PresetPanel: View {
     }
 }
 
+private struct LevelRow: View {
+    @Environment(AppModel.self) private var model
+    let title: String
+    let path: WritableKeyPath<EditSettings, Double>
+    var body: some View {
+        Segments(title: title, selection: Binding(get: { model.live.settings[keyPath: path] }, set: { v in model.chooseLevel(path, v) }), items: [
+            (tr("Tắt", "Off"), 0), (tr("Nhẹ", "Light"), 30), (tr("Vừa", "Medium"), 60), (tr("Mạnh", "Strong"), 90)
+        ])
+        .help(tr("Bấm lại mức đang chọn để tắt", "Click the selected level again to turn it off"))
+    }
+}
+
 struct EffectsPanel: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Group2(title: tr("Da mặt", "Face")) {
-            Segments(title: tr("Mức làm mịn", "Smoothing level"), selection: Binding(get: { model.live.settings.skin }, set: { v in model.chooseSkin(v) }), items: [
-                (tr("Tắt", "Off"), 0), (tr("Nhẹ", "Light"), 30), (tr("Vừa", "Medium"), 60), (tr("Mạnh", "Strong"), 90)
-            ])
-            .help(tr("Bấm lại mức đang chọn để tắt", "Click the selected level again to turn it off"))
+        Group2(title: tr("Khuôn mặt", "Face")) {
+            LevelRow(title: tr("Mức làm mịn", "Smoothing level"), path: \.skin)
             SliderRow(title: tr("Làm mịn da", "Smooth skin"), path: \.skin, range: 0...100, format: "%.0f")
+            Text(tr("Sáng mắt", "Brighten eyes")).font(.callout)
+            LevelRow(title: tr("Sáng mắt", "Brighten eyes"), path: \.eyes)
+            Text(tr("Trắng răng", "Whiten teeth")).font(.callout)
+            LevelRow(title: tr("Trắng răng", "Whiten teeth"), path: \.teeth)
             if !model.usesDefaults, model.photo?.analysis?.faces?.isEmpty == true {
                 Text(tr("Không thấy khuôn mặt trong ảnh này.", "No face found in this photo.")).font(.caption).foregroundStyle(.secondary)
             }

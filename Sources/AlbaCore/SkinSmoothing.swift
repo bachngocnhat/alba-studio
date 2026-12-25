@@ -8,6 +8,7 @@ public struct FaceMark: Codable, Equatable, Sendable {
     public var holes: [[CGPoint]]
     public var height: Double
     public var skin: [Double]
+    public var parts: FaceParts?
 
     public var center: CGPoint {
         let xs = outline.map(\.x), ys = outline.map(\.y)
@@ -56,7 +57,7 @@ extension Analyzer {
         guard mean.min() > 0 else { return nil }
         func unit(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x / size.width * 10000).rounded() / 10000, y: (p.y / size.height * 10000).rounded() / 10000) }
         return FaceMark(outline: (contour + forehead).map(unit), holes: holes.map { $0.map(unit) }, height: box.height / max(size.width, size.height),
-                        skin: [Double(mean.x), Double(mean.y), Double(mean.z)])
+                        skin: [Double(mean.x), Double(mean.y), Double(mean.z)], parts: parts(l, base, [mean.x, mean.y, mean.z], context))
     }
 }
 
@@ -147,7 +148,7 @@ final class SkinSmoother {
             guard let a = slope.apply(extent: near, arguments: [mean, spread(squared), 0.0035]), let b = offset.apply(extent: near, arguments: [mean, a]),
                   let done = blend.apply(extent: area, arguments: [out.cropped(to: area), encoded, low, soft(a, wide * 0.6), soft(b, wide * 0.6), shape,
                                                                   soft(before.cropped(to: near), fine * 2), CIVector(x: f.skin[0], y: f.skin[1], z: f.skin[2]), amount]) else { continue }
-            out = done.composited(over: out).cropped(to: image.extent)
+            out = done.insertingIntermediate().composited(over: out).cropped(to: image.extent)
         }
         return out
     }

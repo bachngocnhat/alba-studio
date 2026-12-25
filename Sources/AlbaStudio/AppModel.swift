@@ -293,6 +293,12 @@ final class AppModel {
                 guard picking || spotting else { return false }
                 stopPicking()
                 stopSpotting()
+            case 0:
+                guard !session.photos.isEmpty else { return false }
+                selectAll()
+            case 33, 30:
+                guard spotting else { return false }
+                spotSize = min(max(spotSize + (key == 30 ? 5 : -5), 0), 100)
             case 126, 125:
                 guard tool == .preset else { return false }
                 stepPreset(key == 125 ? 1 : -1)
@@ -307,17 +313,13 @@ final class AppModel {
             guard let self else { return }
             if spotting { mark(at: p) } else { pick(at: p) }
         }
-        canvas.onBrush = { [weak self] d in
-            guard let self else { return }
-            spotSize = min(max(spotSize + d, 0), 100)
-        }
         canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1) }
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
         canvas.onAttach = { [weak self] in self?.draw(fast: false) }
         reloadSavedSessions()
         session.photos.forEach { refreshThumbnail($0.id) }
-        session.photos.filter { $0.analysis?.faces == nil }.forEach { inspect($0.id) }
+        session.photos.filter { $0.analysis?.needsFaces != false }.forEach { inspect($0.id) }
         refresh()
     }
 
@@ -702,7 +704,8 @@ final class AppModel {
 
     func choosePreset(_ id: String?) { edit("preset") { $0.presetID = id; $0.presetAmount = 1 } }
 
-    func chooseSkin(_ level: Double) { edit("skin level \(Date())") { $0.skin = $0.skin == level ? 0 : level } }
+    func chooseLevel(_ path: WritableKeyPath<EditSettings, Double>, _ level: Double) { edit("\(path) level \(Date())") { $0[keyPath: path] = $0[keyPath: path] == level ? 0 : level } }
+    func chooseSkin(_ level: Double) { chooseLevel(\.skin, level) }
 
     func stepPreset(_ delta: Int) {
         let ids: [String?] = [nil] + presetGroups.flatMap(\.1).map(\.id)
@@ -1035,7 +1038,7 @@ final class AppModel {
         selection = focus.map { [$0] } ?? []
         save()
         s.photos.forEach { refreshThumbnail($0.id) }
-        s.photos.filter { $0.analysis?.faces == nil }.forEach { inspect($0.id) }
+        s.photos.filter { $0.analysis?.needsFaces != false }.forEach { inspect($0.id) }
         refresh()
     }
 

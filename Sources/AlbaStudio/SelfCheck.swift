@@ -19,6 +19,10 @@ enum SelfCheck {
             Task { await onlyLooks(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
         }
+        if env["ALBA_CHECK_ONLY"] == "face" {
+            Task { await onlyFace(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "keys" {
             Task { await onlyKeys(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -400,6 +404,84 @@ enum SelfCheck {
         exit(0)
     }
 
+    private static func onlyFace(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let window = NSApp.windows.first { $0.canBecomeMain }
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage)
+        m.importFiles(files)
+        await until("photos added", 20) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        guard let face = m.session.photos.first(where: { $0.analysis?.faces?.isEmpty == false }), let plain = m.session.photos.first(where: { $0.analysis?.faces?.isEmpty == true }), let parts = face.analysis?.faces?.first?.parts else { return print("FAIL need one portrait and one plain photo") }
+        func pixels() async -> CGImage? {
+            await wait(0.3)
+            m.engine.capturing = true
+            m.engine.redraw(.main)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[.main]
+        }
+        func show(_ id: UUID) async { m.grid = false; m.focus = id; m.selection = [id]; m.refresh(); await wait(0.8) }
+        func moved(_ a: CGImage?, _ b: CGImage?) -> (share: Double, box: CGRect) {
+            guard let a, let b, let x = a.dataProvider?.data as Data?, let y = b.dataProvider?.data as Data?, x.count == y.count else { return (1, .infinite) }
+            var n = 0, box = CGRect.null
+            for j in 0..<a.height { for i in 0..<a.width {
+                let k = j * a.bytesPerRow + i * a.bitsPerPixel / 8
+                if (0..<3).contains(where: { abs(Int(x[k + $0]) - Int(y[k + $0])) > 2 }) { n += 1; box = box.union(CGRect(x: Double(i) / Double(a.width), y: Double(j) / Double(a.height), width: 0, height: 0)) }
+            } }
+            return (Double(n) / Double(a.width * a.height), box)
+        }
+        expect("eyes and mouth are found", parts.eyes.count == 2 && parts.lips.count > 4 && parts.mouth.count > 2)
+        m.tool = .effects
+        await show(face.id)
+        let clean = await pixels(), start = m.settings
+        m.holdOriginal = true
+        let original = await pixels()
+        m.holdOriginal = false
+        for (name, path) in [("eyes", \EditSettings.eyes), ("teeth", \EditSettings.teeth)] as [(String, WritableKeyPath<EditSettings, Double>)] {
+            m.chooseLevel(path, 90)
+            let d = moved(clean, await pixels())
+            print("     \(name) share \(d.share) box \(d.box)")
+            expect("\(name) change only a tiny area", d.share > 0 && d.share < 0.01)
+            m.holdOriginal = true
+            expect("\(name): original view is untouched", same(original, await pixels()))
+            m.holdOriginal = false
+            m.chooseLevel(path, 90)
+            expect("\(name): same level again turns it off", m.settings == start)
+            expect("\(name): photo is exactly as before", same(clean, await pixels()))
+        }
+        m.chooseSkin(60)
+        let smooth = await pixels()
+        m.chooseLevel(\.eyes, 60)
+        m.chooseLevel(\.teeth, 60)
+        let all = moved(smooth, await pixels())
+        print("     all three share \(all.share)")
+        expect("smoothing, eyes and teeth work together", all.share > 0 && all.share < 0.01)
+        await wait(0.6)
+        shot(window, out.appendingPathComponent("1-face.png"))
+        let begin = Date()
+        for i in 0..<20 { m.edit("speed") { $0.manual.exposure = Double(i) * 0.01 }; m.engine.sync() }
+        print(String(format: "     redraw %.1f ms", Date().timeIntervalSince(begin) * 50))
+        m.edit("speed") { $0.manual.exposure = 0 }
+        await show(plain.id)
+        let land = await pixels()
+        m.chooseLevel(\.eyes, 90)
+        m.chooseLevel(\.teeth, 90)
+        expect("photo without a face does not change", same(land, await pixels()))
+        var old = m.session
+        for i in old.photos.indices { for j in (old.photos[i].analysis?.faces ?? []).indices { old.photos[i].analysis?.faces?[j].parts = nil } }
+        let auto = old.photos.first { $0.id == face.id }?.analysis?.auto
+        let place = URL(fileURLWithPath: old.folder)
+        m.newSession("Other")
+        do {
+            try JSONEncoder().encode(old).write(to: place.appendingPathComponent("session.json"))
+            m.openSession(place)
+            await until("older sessions find eyes and mouth later") { m.session.photos.first { $0.id == face.id }?.analysis?.faces?.first?.parts?.teeth != nil }
+            expect("older sessions keep their auto values", m.session.photos.first { $0.id == face.id }?.analysis?.auto == auto)
+        } catch { print("FAIL old session \(error)") }
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
     private static func onlyKeys(_ m: AppModel, _ out: URL, _ samples: URL) async {
         await wait(1)
         guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return print("FAIL no window") }
@@ -420,6 +502,9 @@ enum SelfCheck {
         m.selection = Set([m.focus].compactMap { $0 })
         m.refresh()
         await until("photo shown") { m.hasFrame }
+        await press(0, "a", .command)
+        expect("command A selects every photo", m.selection.count == files.count && files.count > 1)
+        m.selection = Set([m.focus].compactMap { $0 })
         let keys: [(UInt16, Tool)] = [(18, .camera), (19, .light), (20, .preset), (21, .effects), (23, .crop), (22, .frame), (26, .info)]
         for (code, t) in keys.reversed() {
             await press(code, t.key)
@@ -427,12 +512,23 @@ enum SelfCheck {
         }
         await press(1, "s")
         expect("S turns spot removal on", m.tool == .effects && m.spotting)
+        let size = m.spotSize, brush = m.canvas.brush
+        await press(30, "]")
+        expect("] makes the circle larger", m.spotSize > size && m.canvas.brush > brush)
+        await press(33, "[")
+        await press(33, "\u{1B0}")
+        expect("[ makes it smaller, also on a Vietnamese keyboard", m.spotSize < size && m.canvas.brush < brush)
+        for _ in 0..<14 { await press(33, "[", again: true) }
+        expect("holding [ stops at the smallest", m.spotSize == 0)
+        m.spotSize = size
         await press(1, "s", again: true)
         expect("holding S does not flicker", m.spotting)
         await wait(0.3)
         shot(window, out.appendingPathComponent("1-spots.png"))
         await press(1, "s")
         expect("S again turns it off", !m.spotting && m.tool == .effects)
+        await press(30, "]")
+        expect("brackets do nothing while the tool is off", m.spotSize == size)
         await press(1, "s")
         await press(13, "w")
         expect("W switches to the eyedropper", m.picking && !m.spotting && m.tool == .light)
@@ -455,6 +551,8 @@ enum SelfCheck {
         window.contentView?.addSubview(field)
         window.makeFirstResponder(field)
         for (code, c) in [(20, "3"), (1, "s"), (13, "w")] as [(UInt16, String)] { await press(code, c) }
+        await press(0, "a", .command)
+        expect("command A in a text box leaves photos alone", m.selection.count == 1)
         expect("typing in a text box stays typing", m.tool == .light && !m.spotting && !m.picking && field.currentEditor()?.string == "3sw")
         window.makeFirstResponder(nil)
         field.removeFromSuperview()
@@ -528,13 +626,12 @@ enum SelfCheck {
             e.flags = flags
             NSEvent(cgEvent: e).map { m.canvas.scrollWheel(with: $0) }
         }
-        let size = m.spotSize, brush = m.canvas.brush
+        let size = m.spotSize
         roll(3, .maskCommand)
-        let changed1 = m.spotSize, brush1 = m.canvas.brush
-        roll(-3, .maskCommand)
-        roll(-3, .maskCommand)
-        print("     size \(size) -> \(changed1) -> \(m.spotSize)")
-        expect("command and scroll changes the circle both ways", changed1 != size && brush1 != brush && (m.spotSize - size) * (changed1 - size) < 0 && !m.actualSize)
+        await wait(0.2)
+        expect("command and scroll zooms and leaves the circle size alone", m.actualSize && m.spotSize == size && m.spotting)
+        m.actualSize = false
+        await wait(0.3)
         m.spotSize = 50
         press(x, y, move: 30)
         await wait(0.3)
