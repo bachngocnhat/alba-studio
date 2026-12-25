@@ -19,6 +19,10 @@ enum SelfCheck {
             Task { await onlyLooks(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
         }
+        if env["ALBA_CHECK_ONLY"] == "keys" {
+            Task { await onlyKeys(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "spots" {
             Task { await onlySpots(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -391,6 +395,78 @@ enum SelfCheck {
             await until("older sessions find faces later") { m.session.photos.first { $0.id == face.id }?.analysis?.faces?.isEmpty == false }
             expect("older sessions keep their Auto values", m.session.photos.first { $0.id == face.id }?.analysis?.auto.exposure == 0.77)
         } else { print("FAIL could not reload") }
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
+    private static func onlyKeys(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return print("FAIL no window") }
+        func press(_ code: UInt16, _ c: String, _ flags: NSEvent.ModifierFlags = [], again: Bool = false, into w: NSWindow? = nil) async {
+            NSApp.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: (w ?? window).windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: again, keyCode: code)!, atStart: false)
+            await wait(0.2)
+        }
+        window.makeFirstResponder(nil)
+        await press(1, "s")
+        expect("S without a photo only opens the panel", m.tool == .effects && !m.spotting)
+        await press(13, "w")
+        expect("W without a photo only opens the panel", m.tool == .light && !m.picking)
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        m.importFiles(files)
+        await until("photos added", 20) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        m.grid = false
+        m.focus = m.session.photos.first?.id
+        m.selection = Set([m.focus].compactMap { $0 })
+        m.refresh()
+        await until("photo shown") { m.hasFrame }
+        let keys: [(UInt16, Tool)] = [(18, .camera), (19, .light), (20, .preset), (21, .effects), (23, .crop), (22, .frame), (26, .info)]
+        for (code, t) in keys.reversed() {
+            await press(code, t.key)
+            expect("\(t.key) opens \(t.rawValue)", m.tool == t)
+        }
+        await press(1, "s")
+        expect("S turns spot removal on", m.tool == .effects && m.spotting)
+        await press(1, "s", again: true)
+        expect("holding S does not flicker", m.spotting)
+        await wait(0.3)
+        shot(window, out.appendingPathComponent("1-spots.png"))
+        await press(1, "s")
+        expect("S again turns it off", !m.spotting && m.tool == .effects)
+        await press(1, "s")
+        await press(13, "w")
+        expect("W switches to the eyedropper", m.picking && !m.spotting && m.tool == .light)
+        await press(13, "w")
+        expect("W again turns it off", !m.picking)
+        let before = m.settings
+        await press(13, "W", .shift)
+        await wait(1)
+        print("     auto balance \(m.settings.balance != nil)")
+        if m.settings.balance != nil {
+            await press(13, "W", .shift)
+            expect("shift W again restores the photo", m.settings == before)
+        }
+        let edits = m.settings
+        await press(20, "3", .command)
+        await press(1, "s", .control)
+        await press(18, "!", .shift)
+        expect("other modifiers do nothing", m.tool == .light && !m.spotting && m.settings == edits)
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        window.contentView?.addSubview(field)
+        window.makeFirstResponder(field)
+        for (code, c) in [(20, "3"), (1, "s"), (13, "w")] as [(UInt16, String)] { await press(code, c) }
+        expect("typing in a text box stays typing", m.tool == .light && !m.spotting && !m.picking && field.currentEditor()?.string == "3sw")
+        window.makeFirstResponder(nil)
+        field.removeFromSuperview()
+        m.showExport = true
+        await wait(0.8)
+        await press(20, "3")
+        if let sheet = window.attachedSheet { await press(20, "3", into: sheet) } else { print("FAIL no export sheet") }
+        expect("keys are ignored while exporting", m.tool == .light)
+        m.showExport = false
+        await wait(0.6)
+        await press(20, "3")
+        expect("keys work again afterwards", m.tool == .preset)
         print("DONE")
         fflush(stdout)
         exit(0)

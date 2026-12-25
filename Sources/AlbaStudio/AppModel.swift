@@ -28,6 +28,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .info: "info.circle"
         }
     }
+    var key: String { String(Self.allCases.firstIndex(of: self)! + 1) }
 }
 
 enum Theme: String, CaseIterable, Identifiable {
@@ -280,8 +281,13 @@ final class AppModel {
         holdKey.start { [weak self] on in
             guard let self, !on || (!grid && hasFrame) else { return }
             holdOriginal = on
-        } press: { [weak self] key, onSlider in
+        } press: { [weak self] key, onSlider, shift, again in
             guard let self, !showExport, !showSession else { return false }
+            if let shortcut = Shortcut(key, shift: shift) {
+                if !again { open(shortcut) }
+                return true
+            }
+            guard !shift else { return false }
             switch key {
             case 53:
                 guard picking || spotting else { return false }

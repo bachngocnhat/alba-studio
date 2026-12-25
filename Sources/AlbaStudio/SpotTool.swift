@@ -71,7 +71,7 @@ struct SpotGroup: View {
             .frame(height: 16)
             Button { model.toggleSpotting() } label: { Label(tr("Chấm lên ảnh", "Click on Photo"), systemImage: "bandage") }
                 .buttonStyle(AlbaButton(kind: .tile, on: model.spotting && model.canBalance))
-                .help(tr("Bấm vào mụn hoặc bụi để xóa, bấm lại để bỏ. Nhấn Esc để thôi.", "Click a blemish or dust to remove it, click again to undo. Press Esc to finish."))
+                .help(tr("Bấm vào mụn hoặc bụi để xóa, bấm lại để bỏ. Nhấn S để bật tắt, Esc để thôi.", "Click a blemish or dust to remove it, click again to undo. Press S to turn on or off, Esc to finish."))
                 .accessibilityAddTraits(model.spotting ? .isSelected : [])
                 .disabled(!model.canBalance)
             if model.spotting && model.canBalance {

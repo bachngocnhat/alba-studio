@@ -68,11 +68,11 @@ struct BalanceRow: View {
             HStack(spacing: 6) {
                 Button { model.startPicking() } label: { Label(tr("Ống hút", "Eyedropper"), systemImage: "eyedropper") }
                     .buttonStyle(AlbaButton(kind: .tile, on: model.picking))
-                    .help(tr("Bấm vào chỗ vốn trắng hoặc xám trong ảnh để sửa màu ám", "Click something white or gray in the photo to remove a color cast"))
+                    .help(tr("Bấm vào chỗ vốn trắng hoặc xám trong ảnh để sửa màu ám (W)", "Click something white or gray in the photo to remove a color cast (W)"))
                     .accessibilityAddTraits(model.picking ? .isSelected : [])
                 Button { model.autoBalance() } label: { Label(tr("Tự cân trắng", "Auto Balance"), systemImage: "wand.and.stars") }
                     .buttonStyle(AlbaButton(kind: .tile, on: mark?.automatic == true && !model.picking))
-                    .help(mark?.automatic == true ? tr("Bấm lần nữa để bỏ và về màu cũ", "Click again to turn off and restore the color") : tr("App tự tìm màu trắng và sửa màu ám", "Find white automatically and remove the color cast"))
+                    .help(mark?.automatic == true ? tr("Bấm lần nữa để bỏ và về màu cũ (⇧W)", "Click again to turn off and restore the color (⇧W)") : tr("App tự tìm màu trắng và sửa màu ám (⇧W)", "Find white automatically and remove the color cast (⇧W)"))
                     .accessibilityAddTraits(mark?.automatic == true ? .isSelected : [])
             }
             .disabled(!model.canBalance)

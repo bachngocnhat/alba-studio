@@ -37,14 +37,14 @@ final class HoldKey {
     private var monitor: Any?
     private var observer: NSObjectProtocol?
 
-    func start(_ change: @escaping @MainActor (Bool) -> Void, press: @escaping @MainActor (UInt16, Bool) -> Bool) {
+    func start(_ change: @escaping @MainActor (Bool) -> Void, press: @escaping @MainActor (UInt16, Bool, Bool, Bool) -> Bool) {
         guard monitor == nil else { return }
         var down = false
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
-            if e.type == .keyDown, ((123...126).contains(e.keyCode) || e.keyCode == 53) {
+            if e.type == .keyDown, ((123...126).contains(e.keyCode) || e.keyCode == 53 || Shortcut(e.keyCode, shift: e.modifierFlags.contains(.shift)) != nil) {
                 let first = e.window?.firstResponder
-                guard e.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]), e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(first is NSTextView) else { return e }
-                return MainActor.assumeIsolated { press(e.keyCode, first is NSSlider) } ? nil : e
+                guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]), e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(first is NSTextView) else { return e }
+                return MainActor.assumeIsolated { press(e.keyCode, first is NSSlider, e.modifierFlags.contains(.shift), e.isARepeat) } ? nil : e
             }
             guard e.charactersIgnoringModifiers == "\\" else { return e }
             if e.type == .keyUp {

@@ -41,6 +41,12 @@ USB tethering has only been tested with a simulated camera so far, not with real
 
 | Keys | Action |
 |---|---|
+| 1 to 7 | Camera, Light, Preset, Effects, Crop, Frame, Info |
+| W | Eyedropper, press again to stop |
+| ⇧W | Auto white balance, press again to undo |
+| S | Spot removal, press again to stop |
+| ⌘ + scroll while removing spots | Change the circle size |
+| Esc | Leave the eyedropper or spot removal |
 | ⌘T | Shoot |
 | ⌘O | Add photos |
 | ⌘E | Export |

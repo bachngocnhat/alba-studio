@@ -23,7 +23,7 @@ struct ToolPanel: View {
                     .modifier(SoftFill(on: model.tool == t, radius: 8))
                 }
                 .buttonStyle(.plain)
-                .help(t.title)
+                .help("\(t.title) (\(t.key))")
                 .accessibilityAddTraits(model.tool == t ? .isSelected : [])
             }
             Spacer()
