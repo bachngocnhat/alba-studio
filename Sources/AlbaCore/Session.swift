@@ -77,6 +77,12 @@ public enum FileNaming {
         return r.isEmpty ? "anh" : String(r.prefix(180))
     }
 
+    static let tokens = [("{phien}", "{session}"), ("{ngay}", "{date}"), ("{gio}", "{time}"), ("{so}", "{number}"), ("{goc}", "{original}")]
+
+    public static func localized(_ pattern: String, english: Bool = Lang.english) -> String {
+        tokens.reduce(pattern) { $0.replacingOccurrences(of: english ? $1.0 : $1.1, with: english ? $1.1 : $1.0) }
+    }
+
     public static func expand(_ pattern: String, session: String, original: String, date: Date, number: Int) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -85,7 +91,7 @@ public enum FileNaming {
         f.dateFormat = "HHmmss"
         let time = f.string(from: date)
         let stem = (original as NSString).deletingPathExtension
-        let r = pattern.replacingOccurrences(of: "{phien}", with: session)
+        let r = localized(pattern, english: false).replacingOccurrences(of: "{phien}", with: session)
             .replacingOccurrences(of: "{ngay}", with: day)
             .replacingOccurrences(of: "{gio}", with: time)
             .replacingOccurrences(of: "{so}", with: String(format: "%04d", number))
@@ -108,7 +114,7 @@ public enum Backup {
     public enum BackupError: LocalizedError {
         case mismatch, missing
         public var errorDescription: String? {
-            self == .missing ? "Không thấy ổ hoặc thư mục sao lưu" : "Bản sao lưu không khớp với file gốc"
+            self == .missing ? tr("Không thấy ổ hoặc thư mục sao lưu", "The backup drive or folder is missing") : tr("Bản sao lưu không khớp với file gốc", "The backup does not match the original")
         }
     }
 

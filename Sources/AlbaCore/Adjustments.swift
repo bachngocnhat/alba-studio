@@ -125,14 +125,30 @@ public struct CropSettings: Codable, Equatable, Sendable {
     public var ratio: Double? { ratioWidth > 0 && ratioHeight > 0 ? ratioWidth / ratioHeight : nil }
 }
 
-public enum FrameKind: String, Codable, CaseIterable, Sendable { case none, border, polaroid, png }
+public enum FrameKind: String, Codable, CaseIterable, Sendable { case none, border, polaroid, film, png }
 
 public struct FrameSettings: Codable, Equatable, Sendable {
     public var kind: FrameKind = .none
     public var colorHex = "FFFFFF"
     public var width = 4.0
     public var templateID: String?
+    public var film: FilmStyle = .scan
+    public var wear = 35.0
+    public var stain = 45.0
+    public var seed = 1
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(FrameKind.self, forKey: .kind) ?? kind
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? colorHex
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? width
+        templateID = try c.decodeIfPresent(String.self, forKey: .templateID)
+        film = try c.decodeIfPresent(FilmStyle.self, forKey: .film) ?? film
+        wear = try c.decodeIfPresent(Double.self, forKey: .wear) ?? wear
+        stain = try c.decodeIfPresent(Double.self, forKey: .stain) ?? stain
+        seed = try c.decodeIfPresent(Int.self, forKey: .seed) ?? seed
+    }
 }
 
 public struct EditSettings: Codable, Equatable, Sendable {

@@ -8,13 +8,13 @@ enum Tool: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .camera: "Máy ảnh"
-        case .light: "Ánh sáng"
+        case .camera: tr("Máy ảnh", "Camera")
+        case .light: tr("Ánh sáng", "Light")
         case .preset: "Preset"
-        case .effects: "Hiệu ứng"
-        case .crop: "Cắt, cân"
-        case .frame: "Khung"
-        case .info: "Thông tin"
+        case .effects: tr("Hiệu ứng", "Effects")
+        case .crop: tr("Cắt, cân", "Crop")
+        case .frame: tr("Khung", "Frame")
+        case .info: tr("Thông tin", "Info")
         }
     }
     var icon: String {
@@ -33,7 +33,7 @@ enum Tool: String, CaseIterable, Identifiable {
 enum Theme: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
-    var title: String { ["system": "Theo hệ thống", "light": "Sáng", "dark": "Tối"][rawValue]! }
+    var title: String { ["system": tr("Theo hệ thống", "System"), "light": tr("Sáng", "Light"), "dark": tr("Tối", "Dark")][rawValue]! }
     var icon: String { ["system": "circle.lefthalf.filled", "light": "sun.max", "dark": "moon"][rawValue]! }
     var appearance: NSAppearance? {
         switch self {
@@ -41,6 +41,23 @@ enum Theme: String, CaseIterable, Identifiable {
         case .light: NSAppearance(named: .aqua)
         case .dark: NSAppearance(named: .darkAqua)
         }
+    }
+}
+
+enum Language: String, CaseIterable, Identifiable {
+    case system, vietnamese, english
+    var id: String { rawValue }
+    var title: String { self == .system ? tr("Theo hệ thống", "System") : self == .vietnamese ? "Tiếng Việt" : "English" }
+
+    var isEnglish: Bool {
+        guard self == .system else { return self == .english }
+        let list = CFPreferencesCopyValue("AppleLanguages" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String] ?? []
+        return !(list.first { $0.hasPrefix("vi") || $0.hasPrefix("en") }?.hasPrefix("vi") ?? false)
+    }
+
+    func apply() {
+        Lang.english = isEnglish
+        if self == .system { UserDefaults.standard.removeObject(forKey: "AppleLanguages") } else { UserDefaults.standard.set([isEnglish ? "en" : "vi"], forKey: "AppleLanguages") }
     }
 }
 
@@ -96,6 +113,15 @@ final class AppModel {
     var presets: [Preset] = []
     var frames: [FrameTemplate] = []
     var theme: Theme { didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme"); NSApp.appearance = theme.appearance } }
+    var language: Language {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: "language")
+            language.apply()
+            presets = presetStore.all
+            localizePatterns()
+            toast = nil
+        }
+    }
     var panelOnLeft: Bool { didSet { UserDefaults.standard.set(panelOnLeft, forKey: "panelOnLeft") } }
 
     let camera = CameraService()
@@ -125,6 +151,9 @@ final class AppModel {
     @ObservationIgnored private var anchor: UUID?
 
     init() {
+        let chosen = Language(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .system
+        chosen.apply()
+        language = chosen
         let pipeline = RenderPipeline()
         let engine = LiveEngine(renderer: pipeline.renderer)
         self.pipeline = pipeline
@@ -146,15 +175,21 @@ final class AppModel {
         }
         presets = presetStore.all
         frames = frameStore.templates
+        localizePatterns()
         focus = session.photos.last?.id
         selection = focus.map { [$0] } ?? []
         save()
     }
 
+    private func localizePatterns() {
+        session.namePattern = FileNaming.localized(session.namePattern)
+        exportOptions.pattern = FileNaming.localized(exportOptions.pattern)
+    }
+
     static var defaultName: String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        return "Phiên " + f.string(from: Date())
+        return tr("Phiên ", "Session ") + f.string(from: Date())
     }
 
     static func makeSession(named name: String, in library: URL) -> Session {
@@ -168,7 +203,11 @@ final class AppModel {
         return Session(name: folder.lastPathComponent, folder: folder)
     }
 
+    @ObservationIgnored private var started = false
+
     func start() {
+        guard !started else { return }
+        started = true
         NSApp.appearance = theme.appearance
         camera.onFile = { [weak self] name, data in self?.receive(name, .camera) { try data.write(to: $0, options: .atomic) } }
         camera.onDownloaded = { [weak self] name, url in
@@ -253,7 +292,7 @@ final class AppModel {
         do {
             try saveQueue.sync { try session.save() }
             if ProcessInfo.processInfo.environment["ALBA_HOME"] == nil { UserDefaults.standard.set(session.folder, forKey: "lastSession") }
-        } catch { say("Không lưu được phiên chụp: \(error.localizedDescription)") }
+        } catch { say(tr("Không lưu được phiên chụp: \(error.localizedDescription)", "Could not save the session: \(error.localizedDescription)")) }
     }
 
     private func saveInBackground() {
@@ -261,7 +300,7 @@ final class AppModel {
         let copy = session
         saveQueue.async {
             do { try copy.save() } catch {
-                DispatchQueue.main.async { [weak self] in self?.say("Không lưu được phiên chụp: \(error.localizedDescription)") }
+                DispatchQueue.main.async { [weak self] in self?.say(tr("Không lưu được phiên chụp: \(error.localizedDescription)", "Could not save the session: \(error.localizedDescription)")) }
             }
         }
     }
@@ -411,7 +450,7 @@ final class AppModel {
                 add([Photo(url: url, originalName: name, source: source, settings: session.defaults)], select: followNew || photo == nil)
                 backup(url, session.photos.last!.id)
             }
-        } catch { say("Không lưu được \(name): \(error.localizedDescription)") }
+        } catch { say(tr("Không lưu được \(name): \(error.localizedDescription)", "Could not save \(name): \(error.localizedDescription)")) }
     }
 
     private func backup(_ url: URL, _ id: UUID) {
@@ -426,7 +465,7 @@ final class AppModel {
                 case .success: session.photos[i].backup = .done
                 case let .failure(e):
                     session.photos[i].backup = .failed
-                    say("Sao lưu lỗi: \(e.localizedDescription)")
+                    say(tr("Sao lưu lỗi: \(e.localizedDescription)", "Backup failed: \(e.localizedDescription)"))
                 }
                 saveSoon()
             }
@@ -468,17 +507,17 @@ final class AppModel {
         }
         let existing = Set(session.photos.map(\.path))
         let fresh = files.filter { !existing.contains($0.path) }
-        guard !fresh.isEmpty else { return say(files.isEmpty ? "Không có ảnh nào đọc được" : "Các ảnh này đã có trong phiên") }
+        guard !fresh.isEmpty else { return say(files.isEmpty ? tr("Không có ảnh nào đọc được", "No readable photos") : tr("Các ảnh này đã có trong phiên", "These photos are already in the session")) }
         add(fresh.map { Photo(url: $0, originalName: $0.lastPathComponent, source: .folder, settings: session.defaults) }, select: true)
         if fresh.count > 1 { grid = true }
-        say("Đã thêm \(fresh.count) ảnh")
+        say(tr("Đã thêm \(fresh.count) ảnh", "Photos added: \(fresh.count)"))
     }
 
     func chooseFiles() {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true
         p.canChooseDirectories = true
-        p.prompt = "Thêm ảnh"
+        p.prompt = tr("Thêm ảnh", "Add Photos")
         if p.runModal() == .OK { importFiles(p.urls) }
     }
 
@@ -498,7 +537,7 @@ final class AppModel {
         guard let url else { return }
         if url.standardizedFileURL.path.hasPrefix(session.folderURL.standardizedFileURL.path) {
             watching = nil
-            return say("Hãy chọn thư mục nằm ngoài phiên chụp")
+            return say(tr("Hãy chọn thư mục nằm ngoài phiên chụp", "Choose a folder outside the session"))
         }
         let w = FolderWatcher(folder: url)
         w.start { files in
@@ -614,7 +653,7 @@ final class AppModel {
     func copyEdits() {
         flush()
         clipboard = photo?.settings
-        say("Đã chép chỉnh sửa. Chọn ảnh khác rồi bấm Dán.")
+        say(tr("Đã chép chỉnh sửa. Chọn ảnh khác rồi bấm Dán.", "Edits copied. Select other photos and choose Paste."))
     }
 
     func pasteEdits(confirmed: Bool = false) {
@@ -648,7 +687,7 @@ final class AppModel {
         session.defaults = s
         syncLive()
         saveSoon()
-        say("Ảnh mới sẽ tự dùng chỉnh sửa này")
+        say(tr("Ảnh mới sẽ tự dùng chỉnh sửa này", "New photos will use these edits"))
     }
 
     func removeSelected() {
@@ -661,14 +700,14 @@ final class AppModel {
         selection = focus.map { [$0] } ?? []
         refresh()
         saveSoon()
-        say("Đã bỏ \(ids.count) ảnh khỏi phiên. File gốc vẫn còn trên máy.")
+        say(tr("Đã bỏ \(ids.count) ảnh khỏi phiên. File gốc vẫn còn trên máy.", "Photos removed from the session: \(ids.count). The original files are still on your Mac."))
     }
 
     func importPresets() {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true
-        p.message = "Chọn preset .xmp, .dng hoặc LUT .cube"
-        p.prompt = "Nhập"
+        p.message = tr("Chọn preset .xmp, .dng hoặc LUT .cube", "Choose .xmp or .dng presets, or a .cube LUT")
+        p.prompt = tr("Nhập", "Import")
         if p.runModal() == .OK { importPresets(p.urls) }
     }
 
@@ -682,7 +721,7 @@ final class AppModel {
             } catch { say("\(u.lastPathComponent): \(error.localizedDescription)") }
         }
         presets = presetStore.all
-        if ok > 0 { say(last?.ignored.isEmpty == false && ok == 1 ? "Đã nhập \(last!.name). Bỏ qua: \(last!.ignored.joined(separator: ", "))" : "Đã nhập \(ok) preset") }
+        if ok > 0 { say(last?.ignored.isEmpty == false && ok == 1 ? tr("Đã nhập \(last!.name). Bỏ qua: \(last!.ignoredTitles.joined(separator: ", "))", "Imported \(last!.name). Skipped: \(last!.ignoredTitles.joined(separator: ", "))") : tr("Đã nhập \(ok) preset", "Presets imported: \(ok)")) }
     }
 
     func savePreset(named name: String) {
@@ -699,7 +738,7 @@ final class AppModel {
             }
             try presetStore.save(new)
             presets = presetStore.all
-            say("Đã lưu preset \(name)")
+            say(tr("Đã lưu preset \(name)", "Preset \(name) saved"))
         } catch { say(error.localizedDescription) }
     }
 
@@ -727,7 +766,7 @@ final class AppModel {
     func importFrame() {
         let p = NSOpenPanel()
         p.allowedContentTypes = [.png]
-        p.prompt = "Thêm khung"
+        p.prompt = tr("Thêm khung", "Add Frame")
         guard p.runModal() == .OK, let u = p.url else { return }
         do {
             let t = try frameStore.importPNG(u)
@@ -762,6 +801,7 @@ final class AppModel {
         save()
         watch(nil)
         session = s
+        localizePatterns()
         reloadSavedSessions()
         thumbnails = [:]
         broken = []
@@ -787,7 +827,7 @@ final class AppModel {
     }
 
     func openSession(_ url: URL) {
-        do { open(try Session.load(url)) } catch { say("Không mở được phiên: \(error.localizedDescription)") }
+        do { open(try Session.load(url)) } catch { say(tr("Không mở được phiên: \(error.localizedDescription)", "Could not open the session: \(error.localizedDescription)")) }
     }
 
     func runExport(_ ids: [UUID], to folder: URL) {
@@ -814,7 +854,7 @@ final class AppModel {
                             try Exporter.export(p.url, request: r, options: options, to: url, renderer: renderer)
                             if options.writeSidecar && p.isRAW {
                                 let written = try Sidecar.write(for: p.url, request: r, replace: options.replaceSidecar)
-                                if !written { return (nil, "\(p.name): giữ file .xmp đã có") }
+                                if !written { return (nil, tr("\(p.name): giữ file .xmp đã có", "\(p.name): kept the existing .xmp file")) }
                             }
                             return (nil, nil)
                         } catch { return ("\(p.name): \(error.localizedDescription)", nil) }
@@ -825,7 +865,7 @@ final class AppModel {
                 export.done += 1
             }
             export.running = false
-            say(exportCancelled ? "Đã dừng xuất, xong \(export.done)/\(export.total)" : "Đã xuất \(export.total - export.problems.count)/\(export.total) ảnh")
+            say(exportCancelled ? tr("Đã dừng xuất, xong \(export.done)/\(export.total)", "Export stopped at \(export.done)/\(export.total)") : tr("Đã xuất \(export.total - export.problems.count)/\(export.total) ảnh", "Exported \(export.total - export.problems.count)/\(export.total) photos"))
         }
     }
 

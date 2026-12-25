@@ -270,6 +270,27 @@ final class CoreTests: XCTestCase {
         return write(ctx.makeImage()!, "khung.png", type: .png)
     }
 
+    func testAutoProtectsFaces() {
+        let dark = [SIMD3<Float>](repeating: SIMD3(repeating: 0.02), count: 400), light = [SIMD3<Float>](repeating: SIMD3(repeating: 0.8), count: 400)
+        let lit = Analyzer.FaceTone(middle: 0.25, bright: 0.4)
+        XCTAssertGreaterThan(Analyzer.autoTone(pixels: dark).exposure, 0.8)
+        XCTAssertLessThan(Analyzer.autoTone(pixels: dark, face: lit).exposure, 0.5)
+        XCTAssertLessThan(Analyzer.autoTone(pixels: light).exposure, -0.5)
+        XCTAssertEqual(Analyzer.autoTone(pixels: light, face: lit).exposure, 0)
+        XCTAssertEqual(Analyzer.autoTone(pixels: dark, face: Analyzer.FaceTone(middle: 0.02, bright: 0.03)), Analyzer.autoTone(pixels: dark))
+        XCTAssertNil(Analyzer.face(CIImage(cgImage: scene(tilt: 0)), context: renderer.context))
+    }
+
+    func testScaleKeepsCroppedContent() {
+        let dark = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400))
+        let white = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 250, y: 200, width: 50, height: 100))
+        let small = ImageLoader.scale(white.composited(over: dark).cropped(to: CGRect(x: 200, y: 200, width: 100, height: 100)), 0.4)
+        let values = Analyzer.pixels(small, longEdge: 40, context: renderer.context).map(\.x).sorted()
+        XCTAssertEqual(small.extent, CGRect(x: 0, y: 0, width: 40, height: 40))
+        XCTAssertLessThan(values[200], 0.05)
+        XCTAssertGreaterThan(values[1400], 0.95)
+    }
+
     func testPNGFrameAutoCrops() throws {
         let store = FrameStore(folder: temp.appendingPathComponent("frames"))
         let t = try store.importPNG(framePNG())
@@ -288,6 +309,73 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try store.importPNG(write(scene(tilt: 0), "duc.png", type: .png)))
     }
 
+    func testFilmFrames() throws {
+        let base = CIImage(cgImage: scene(tilt: 0))
+        for style in FilmStyle.allCases {
+            var s = EditSettings()
+            s.autoEnabled = false; s.levelMode = .off; s.frame.kind = .film; s.frame.film = style
+            func bytes(_ s: EditSettings, fast: Bool = false) -> Data {
+                let r = RenderRequest(settings: s, analysis: PhotoAnalysis())
+                return renderer.cgImage(renderer.framed(renderer.develop(base, r), r, fast: fast))!.dataProvider!.data! as Data
+            }
+            let r = RenderRequest(settings: s, analysis: PhotoAnalysis())
+            let out = renderer.render(base, r)
+            XCTAssertEqual(out.extent.size, renderer.placement(base.extent.size, r).canvas)
+            XCTAssertGreaterThan(out.extent.width, base.extent.width)
+            let a = bytes(s)
+            XCTAssertEqual(a, bytes(s))
+            for change in [{ $0.seed = 2 }, { $0.wear = 90 }, { $0.stain = 90 }] as [(inout FrameSettings) -> Void] {
+                var t = s
+                change(&t.frame)
+                XCTAssertNotEqual(a, bytes(t), "\(style)")
+            }
+            s.frame.wear = 0; s.frame.stain = 0
+            let q = RenderRequest(settings: s, analysis: PhotoAnalysis())
+            let photo = renderer.develop(base, q), origin = renderer.placement(photo.extent.size, q).origin
+            let area = photo.extent.insetBy(dx: photo.extent.width * 0.1, dy: photo.extent.height * 0.1).integral
+            let inside = renderer.framed(photo, q).cropped(to: area.offsetBy(dx: origin.x, dy: origin.y))
+            XCTAssertEqual(renderer.cgImage(inside)!.dataProvider!.data! as Data, renderer.cgImage(photo.cropped(to: area))!.dataProvider!.data! as Data, "\(style)")
+        }
+    }
+
+    func testOldSessionStillOpens() throws {
+        var session = Session(name: "old", folder: temp)
+        var s = EditSettings()
+        s.frame.kind = .polaroid; s.frame.width = 7
+        session.photos = [Photo(url: temp.appendingPathComponent("a.jpg"), originalName: "a.jpg", source: .folder, settings: s)]
+        var text = String(decoding: try JSONEncoder().encode(session), as: UTF8.self)
+        for part in ["film", "wear", "stain", "seed"] {
+            text = text.replacingOccurrences(of: "\"\(part)\":(\"scan\"|[0-9.]+),?", with: "", options: .regularExpression)
+        }
+        text = text.replacingOccurrences(of: ",}", with: "}")
+        XCTAssertFalse(text.contains("\"wear\""))
+        try text.write(to: temp.appendingPathComponent("session.json"), atomically: true, encoding: .utf8)
+        let back = try Session.load(temp)
+        XCTAssertEqual(back.photos[0].settings.frame.width, 7)
+        XCTAssertEqual(back.photos[0].settings.frame.kind, .polaroid)
+        XCTAssertEqual(back.photos[0].settings.frame.wear, 35)
+    }
+
+    func testPresetsAndLanguage() {
+        defer { Lang.english = false }
+        XCTAssertEqual(Set(Preset.builtIns.map(\.id)).count, Preset.builtIns.count)
+        for p in Preset.builtIns {
+            for v in [Float(0), 0.02, 0.18, 0.5, 1, 3] {
+                let c = ColorBaker.apply(SIMD3(v, v * 0.8, v * 0.6), p.adjustments)
+                XCTAssertTrue(c.x.isFinite && c.min() >= 0 && c.max() <= 1, p.name)
+            }
+        }
+        let ids = Preset.builtIns.map(\.id)
+        Lang.english = true
+        XCTAssertEqual(ids, Preset.builtIns.map(\.id))
+        let text = Preset.builtIns.map { $0.name + $0.group }.joined() + Lang.term("Đã nhập")
+        XCTAssertTrue(text.allSatisfy(\.isASCII))
+        XCTAssertEqual(FileNaming.localized("{phien}_{so}"), "{session}_{number}")
+        XCTAssertEqual(FileNaming.expand("{session}_{number}", session: "A", original: "x.jpg", date: Date(), number: 3), "A_0003")
+        Lang.english = false
+        XCTAssertEqual(FileNaming.localized("{session}_{so}"), "{phien}_{so}")
+    }
+
     func testExportAndSidecar() throws {
         let src = write(scene(tilt: 0), "a.jpg")
         var s = EditSettings()
@@ -295,7 +383,7 @@ final class CoreTests: XCTestCase {
         s.levelMode = .off
         s.manual.grain = 40; s.blur = 10; s.manual.vignette = -40; s.manual.clarity = 20
         s.frame.kind = .border
-        let r = RenderRequest(settings: s, analysis: PhotoAnalysis(), preset: Preset.builtIns[1])
+        let r = RenderRequest(settings: s, analysis: PhotoAnalysis(), preset: Preset.builtIns.first { $0.id == "builtin.warmfilm" })
         for format in ExportFormat.allCases {
             var o = ExportOptions()
             o.format = format; o.longEdge = 500

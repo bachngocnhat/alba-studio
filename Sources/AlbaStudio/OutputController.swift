@@ -1,10 +1,11 @@
+import AlbaCore
 import AppKit
 import SwiftUI
 
 enum OutputMode: String, CaseIterable, Identifiable {
     case selected, latest, hold
     var id: String { rawValue }
-    var title: String { ["selected": "Theo ảnh đang chọn", "latest": "Luôn là ảnh mới nhất", "hold": "Giữ nguyên ảnh hiện tại"][rawValue]! }
+    var title: String { ["selected": tr("Theo ảnh đang chọn", "Follow the selected photo"), "latest": tr("Luôn là ảnh mới nhất", "Always the newest photo"), "hold": tr("Giữ nguyên ảnh hiện tại", "Hold the current photo")][rawValue]! }
 }
 
 struct DisplayInfo: Identifiable, Equatable {
@@ -65,14 +66,14 @@ final class OutputController {
         guard let wanted else { return }
         if wanted == main {
             stop()
-            model?.say("Đã tắt trình chiếu vì app đang nằm trên màn hình đó.")
+            model?.say(tr("Đã tắt trình chiếu vì app đang nằm trên màn hình đó.", "Stopped showing because the app is on that display."))
             return
         }
         if let s = NSScreen.screens.first(where: { Self.identifier($0) == wanted }) {
             if window == nil { show(on: s) } else { window?.setFrame(s.frame, display: true) }
         } else if window != nil {
             close()
-            model?.say("Màn hình ngoài đã ngắt. Cắm lại sẽ tự hiện.")
+            model?.say(tr("Màn hình ngoài đã ngắt. Cắm lại sẽ tự hiện.", "The external display was disconnected. It will resume when you reconnect it."))
         }
     }
 
@@ -112,7 +113,7 @@ final class OutputController {
         w.orderFrontRegardless()
         window = w
         activeID = Self.identifier(screen)
-        activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Đang trình chiếu ảnh")
+        activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: tr("Đang trình chiếu ảnh", "Showing photos"))
         model?.refresh()
     }
 

@@ -20,37 +20,14 @@ public struct Preset: Codable, Identifiable, Equatable, Sendable {
         self.ignored = ignored
     }
 
-    public static let builtIns: [Preset] = {
-        func make(_ id: String, _ name: String, _ edit: (inout Adjustments) -> Void) -> Preset {
-            var a = Adjustments()
-            edit(&a)
-            return Preset(id: "builtin." + id, name: name, group: "Có sẵn", adjustments: a, builtIn: true)
-        }
-        return [
-            make("clear", "Trong trẻo") { $0.contrast = -8; $0.shadows = 22; $0.whites = 12; $0.vibrance = 18; $0.temperature = -4; $0.clarity = 6 },
-            make("warmfilm", "Phim ấm") {
-                $0.temperature = 12; $0.contrast = -10; $0.blacks = 28; $0.vibrance = 8; $0.grain = 22
-                $0.gradeShadow = GradeZone(hue: 210, saturation: 14)
-                $0.gradeHighlight = GradeZone(hue: 42, saturation: 20)
-            },
-            make("cool", "Xanh lạnh") {
-                $0.temperature = -14; $0.contrast = 12; $0.saturation = -12
-                $0.gradeShadow = GradeZone(hue: 215, saturation: 22)
-            },
-            make("punch", "Đậm nét") { $0.contrast = 28; $0.clarity = 18; $0.vibrance = 22; $0.blacks = -14 },
-            make("skin", "Da mịn sáng") {
-                $0.exposure = 0.15; $0.texture = -18; $0.clarity = -10; $0.shadows = 14
-                $0.bandLuminance[1] = 18; $0.bandSaturation[1] = -8
-            },
-            make("mono", "Đen trắng") { $0.grayscale = true; $0.contrast = 22; $0.clarity = 12; $0.grain = 14 }
-        ]
-    }()
+    public var groupTitle: String { Lang.term(group) }
+    public var ignoredTitles: [String] { ignored.map(Lang.term) }
 }
 
 public enum XMPPreset {
     public enum ParseError: LocalizedError {
         case noSettings
-        public var errorDescription: String? { "Không tìm thấy thông số Camera Raw trong file này" }
+        public var errorDescription: String? { tr("Không tìm thấy thông số Camera Raw trong file này", "No Camera Raw settings found in this file") }
     }
 
     static let crs = "http://ns.adobe.com/camera-raw-settings/1.0/"

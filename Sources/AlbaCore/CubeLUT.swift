@@ -10,8 +10,8 @@ public struct CubeLUT: Equatable, Sendable {
         case unsupported, malformed
         public var errorDescription: String? {
             switch self {
-            case .unsupported: return "Chỉ hỗ trợ LUT 3D trong file .cube"
-            case .malformed: return "File .cube bị lỗi hoặc thiếu dữ liệu"
+            case .unsupported: return tr("Chỉ hỗ trợ LUT 3D trong file .cube", "Only 3D LUTs in .cube files are supported")
+            case .malformed: return tr("File .cube bị lỗi hoặc thiếu dữ liệu", "The .cube file is damaged or incomplete")
             }
         }
     }

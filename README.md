@@ -1,28 +1,70 @@
 # Alba Studio
 
-App Mac chụp nối dây, chỉnh ảnh RAW theo preset và trình chiếu ra màn hình ngoài.
+A native Mac app for tethered shooting. Photos appear as you shoot, get an automatic correction and your preset, and can be shown full screen on a second display.
 
-## Mở app
+## Features
 
-`build/Alba Studio.app`
+- **Tethering:** Sony cameras over USB, plus watching any folder for new photos.
+- **RAW editing:** automatic light and color, tone and color sliders, grain, blur, horizon leveling and cropping.
+- **Presets:** 39 looks (compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs.
+- **Frames:** plain border, Polaroid, film frames with worn edges and stains (including a thin rough white scan border), and your own transparent PNG frames.
+- **Batch work:** copy edits across photos and export many at once as JPEG or 16-bit TIFF, with optional `.xmp` files for Camera Raw.
+- **Studio tools:** external display output, histogram, clipping warnings, 100% zoom and a second copy of the originals.
+- **Languages:** English and Vietnamese. Change it from the appearance menu in the toolbar.
 
-Build lại: `./scripts/build-app.sh` (cần Xcode). Chạy test: `swift test`.
+## Requirements
 
-## Nối Sony ZV-E10
+- macOS 14 or later
+- Xcode, to build from source
 
-1. Trên máy: Menu → Mạng/USB → Chế độ kết nối USB → PC Remote.
-2. Nếu có mục nơi lưu ảnh của PC Remote, chọn lưu cả máy ảnh và máy tính.
-3. Cắm dây USB truyền được dữ liệu, mở app, bấm chụp trên máy hoặc ⌘T.
+## Build and run
 
-Phần USB mới được thử với máy ảnh giả lập, chưa thử với máy thật.
+```bash
+./scripts/build-app.sh
+```
 
-## Dữ liệu
+```bash
+open "build/Alba Studio.app"
+```
 
-- Phiên chụp: `~/Pictures/Alba Studio/<tên phiên>`; ảnh gốc ở `Originals`, ảnh xuất ở `Exports`.
-- Preset và khung: `~/Library/Application Support/Alba Studio`.
-- Ảnh thêm từ thư mục được dùng tại chỗ, không chép vào phiên. App không sửa file gốc.
+Run the tests with `swift test`.
 
-## Mã nguồn
+## Connecting a Sony ZV-E10
 
-- `Sources/AlbaCore`: xử lý ảnh, preset, giao tiếp Sony, xuất ảnh.
-- `Sources/AlbaStudio`: giao diện, kết nối USB, màn hình ngoài.
+1. On the camera, open Menu → Network/USB → USB Connection Mode → PC Remote.
+2. If the camera offers a save destination for PC Remote, choose both the camera and the computer.
+3. Connect a USB cable that carries data and open the app. Shoot with the camera, or press ⌘T.
+
+USB tethering has only been tested with a simulated camera so far, not with real hardware.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| ⌘T | Shoot |
+| ⌘O | Add photos |
+| ⌘E | Export |
+| ⌘1 | Zoom to 100% |
+| ⌘B | Show the original |
+| ⌘J | Clipping warning |
+| ⇧⌘C / ⇧⌘V | Copy / paste edits |
+| ⌘← / ⌘→ | Previous / next photo |
+
+## Where files are stored
+
+- Sessions: `~/Pictures/Alba Studio/<session name>`, with originals in `Originals` and exports in `Exports`.
+- Presets and frames: `~/Library/Application Support/Alba Studio`.
+- Photos added from a folder stay where they are. The app never changes your original photos.
+
+## File name patterns
+
+Use `{session}`, `{date}`, `{time}`, `{number}` and `{original}`. The Vietnamese names `{phien}`, `{ngay}`, `{gio}`, `{so}` and `{goc}` also work.
+
+## Source layout
+
+- `Sources/AlbaCore`: image processing, presets, frames, Sony protocol and export.
+- `Sources/AlbaStudio`: interface, USB connection and external display.
+
+## About the film looks
+
+The looks are original recipes inspired by the general character of each film or camera. They are not official profiles and do not contain manufacturer data. Alba Studio is not affiliated with or endorsed by Fujifilm, Ricoh, Kodak, CineStill, Ilford, Polaroid, Lomography, Sony or Adobe. Product names belong to their owners.

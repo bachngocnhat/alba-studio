@@ -41,9 +41,9 @@ enum CameraError: LocalizedError {
     case disconnected, notReady, cannotShoot
     var errorDescription: String? {
         switch self {
-        case .disconnected: return "Máy ảnh đã ngắt kết nối"
-        case .notReady: return "Máy ảnh chưa sẵn sàng"
-        case .cannotShoot: return "Máy này không cho chụp từ máy tính, hãy bấm nút chụp trên máy ảnh"
+        case .disconnected: return tr("Máy ảnh đã ngắt kết nối", "The camera was disconnected")
+        case .notReady: return tr("Máy ảnh chưa sẵn sàng", "The camera is not ready")
+        case .cannotShoot: return tr("Máy này không cho chụp từ máy tính, hãy bấm nút chụp trên máy ảnh", "This camera cannot be triggered from the computer. Use its shutter button.")
         }
     }
 }
@@ -91,7 +91,7 @@ final class CameraService: NSObject {
         preferred = key(device)
         state = .connecting
         status = CameraStatus()
-        status.model = device.name ?? "Máy ảnh"
+        status.model = device.name ?? tr("Máy ảnh", "Camera")
         catalogReady = false
         device.delegate = self
         device.requestOpenSession()
@@ -171,7 +171,7 @@ final class CameraService: NSObject {
                 failures += 1
                 if failures == 5 {
                     report(error)
-                    state = .failed("Mất liên lạc với máy ảnh. Đang thử lại…")
+                    state = .failed(tr("Mất liên lạc với máy ảnh. Đang thử lại…", "Lost contact with the camera. Retrying…"))
                 }
             }
             if failures == 0, case .failed = state { state = .ready }
@@ -212,7 +212,7 @@ extension CameraService: ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
             devices.removeAll { $0 === device }
             if let c = current, c === device {
                 drop(c)
-                onError?("Mất kết nối với máy ảnh. Cắm lại dây, app sẽ tự nối.")
+                onError?(tr("Mất kết nối với máy ảnh. Cắm lại dây, app sẽ tự nối.", "Camera disconnected. Plug the cable back in and the app will reconnect."))
             }
         }
     }

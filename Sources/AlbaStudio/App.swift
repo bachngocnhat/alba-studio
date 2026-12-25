@@ -22,6 +22,7 @@ struct AlbaStudioApp: App {
     var body: some Scene {
         Window("Alba Studio", id: "main") {
             MainView()
+                .id(model.language)
                 .environment(model)
                 .frame(minWidth: 980, minHeight: 620)
                 .onAppear {
@@ -35,27 +36,27 @@ struct AlbaStudioApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Phiên chụp mới…") { model.showSession = true }.keyboardShortcut("n")
-                Button("Thêm ảnh…") { model.chooseFiles() }.keyboardShortcut("o")
-                Button("Xuất ảnh…") { model.showExport = true }.keyboardShortcut("e").disabled(model.session.photos.isEmpty)
+                Button(tr("Phiên chụp mới…", "New Session…")) { model.showSession = true }.keyboardShortcut("n")
+                Button(tr("Thêm ảnh…", "Add Photos…")) { model.chooseFiles() }.keyboardShortcut("o")
+                Button(tr("Xuất ảnh…", "Export…")) { model.showExport = true }.keyboardShortcut("e").disabled(model.session.photos.isEmpty)
             }
             CommandGroup(replacing: .undoRedo) {
-                Button("Hoàn tác") { model.undo() }.keyboardShortcut("z")
-                Button("Làm lại") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift])
+                Button(tr("Hoàn tác", "Undo")) { model.undo() }.keyboardShortcut("z")
+                Button(tr("Làm lại", "Redo")) { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift])
             }
-            CommandMenu("Ảnh") {
-                Button("Chụp") { Task { await model.camera.shoot() } }.keyboardShortcut("t")
+            CommandMenu(tr("Ảnh", "Photo")) {
+                Button(tr("Chụp", "Shoot")) { Task { await model.camera.shoot() } }.keyboardShortcut("t")
                 Divider()
-                Button("Chép chỉnh sửa") { model.copyEdits() }.keyboardShortcut("c", modifiers: [.command, .shift])
-                Button("Dán chỉnh sửa") { model.pasteEdits() }.keyboardShortcut("v", modifiers: [.command, .shift])
-                Button("Chọn tất cả ảnh") { model.selectAll() }.keyboardShortcut("a", modifiers: [.command, .shift])
+                Button(tr("Chép chỉnh sửa", "Copy Edits")) { model.copyEdits() }.keyboardShortcut("c", modifiers: [.command, .shift])
+                Button(tr("Dán chỉnh sửa", "Paste Edits")) { model.pasteEdits() }.keyboardShortcut("v", modifiers: [.command, .shift])
+                Button(tr("Chọn tất cả ảnh", "Select All Photos")) { model.selectAll() }.keyboardShortcut("a", modifiers: [.command, .shift])
                 Divider()
-                Button("Ảnh trước") { model.step(-1) }.keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("Ảnh sau") { model.step(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
+                Button(tr("Ảnh trước", "Previous Photo")) { model.step(-1) }.keyboardShortcut(.leftArrow, modifiers: .command)
+                Button(tr("Ảnh sau", "Next Photo")) { model.step(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Divider()
-                Button("Phóng 100%") { model.actualSize.toggle() }.keyboardShortcut("1")
-                Button("Xem ảnh gốc") { model.showOriginal.toggle() }.keyboardShortcut("b")
-                Button("Cảnh báo cháy/thiếu sáng") { model.showClipping.toggle() }.keyboardShortcut("j")
+                Button(tr("Phóng 100%", "Zoom to 100%")) { model.actualSize.toggle() }.keyboardShortcut("1")
+                Button(tr("Xem ảnh gốc", "Show Original")) { model.showOriginal.toggle() }.keyboardShortcut("b")
+                Button(tr("Cảnh báo cháy/thiếu sáng", "Clipping Warning")) { model.showClipping.toggle() }.keyboardShortcut("j")
             }
         }
     }

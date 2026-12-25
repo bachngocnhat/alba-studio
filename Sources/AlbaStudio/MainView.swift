@@ -45,15 +45,15 @@ struct MainView: View {
         }
         .sheet(isPresented: $model.showExport) { ExportSheet() }
         .sheet(isPresented: $model.showSession) { SessionSheet() }
-        .confirmationDialog("Có ảnh đã được sửa riêng", isPresented: $model.pasteWarning) {
-            Button("Ghi đè chỉnh sửa", role: .destructive) { model.pasteEdits(confirmed: true) }
-            Button("Hủy", role: .cancel) {}
-        } message: { Text("Dán sẽ thay chỉnh sửa hiện có của các ảnh đang chọn. Bạn vẫn hoàn tác được bằng ⌘Z.") }
+        .confirmationDialog(tr("Có ảnh đã được sửa riêng", "Some photos have their own edits"), isPresented: $model.pasteWarning) {
+            Button(tr("Ghi đè chỉnh sửa", "Overwrite Edits"), role: .destructive) { model.pasteEdits(confirmed: true) }
+            Button(tr("Hủy", "Cancel"), role: .cancel) {}
+        } message: { Text(tr("Dán sẽ thay chỉnh sửa hiện có của các ảnh đang chọn. Bạn vẫn hoàn tác được bằng ⌘Z.", "Pasting replaces the current edits on the selected photos. You can undo it with ⌘Z.")) }
     }
 
     private var subtitle: String {
         let n = model.session.photos.count
-        return model.importing > 0 ? "Đang lấy \(model.importing) ảnh từ thư viện…" : "\(n) ảnh, \(model.session.shots) shot"
+        return model.importing > 0 ? tr("Đang lấy \(model.importing) ảnh từ thư viện…", "Getting photos from the library: \(model.importing)…") : tr("\(n) ảnh, \(model.session.shots) shot", "Photos: \(n), shots: \(model.session.shots)")
     }
 
     private func load(_ items: [PhotosPickerItem]) async {
@@ -67,7 +67,7 @@ struct MainView: View {
             model.importing -= 1
         }
         if items.count > 1 { model.grid = true }
-        if failed > 0 { model.say("Không lấy được \(failed) ảnh từ thư viện") }
+        if failed > 0 { model.say(tr("Không lấy được \(failed) ảnh từ thư viện", "Photos that could not be imported from the library: \(failed)")) }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -75,10 +75,10 @@ struct MainView: View {
         ToolbarItem(placement: .principal) { ViewPicker() }
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
-                Button("Từ thư viện Ảnh…", systemImage: "photo.on.rectangle") { showPicker = true }
-                Button("Từ thư mục hoặc thẻ nhớ…", systemImage: "folder.badge.plus") { model.chooseFiles() }
-            } label: { Label("Thêm ảnh", systemImage: "photo.badge.plus") }
-            .help("Thêm ảnh")
+                Button(tr("Từ thư viện Ảnh…", "From Photos Library…"), systemImage: "photo.on.rectangle") { showPicker = true }
+                Button(tr("Từ thư mục hoặc thẻ nhớ…", "From Folder or Memory Card…"), systemImage: "folder.badge.plus") { model.chooseFiles() }
+            } label: { Label(tr("Thêm ảnh", "Add Photos"), systemImage: "photo.badge.plus") }
+            .help(tr("Thêm ảnh", "Add Photos"))
             ViewToggles()
             OutputMenu()
             AppearanceMenu()
@@ -91,14 +91,14 @@ struct SessionMenu: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         Menu {
-            Button("Phiên chụp mới…", systemImage: "plus") { model.showSession = true }
-            Button("Mở thư mục phiên", systemImage: "folder") { NSWorkspace.shared.open(model.session.folderURL) }
+            Button(tr("Phiên chụp mới…", "New Session…"), systemImage: "plus") { model.showSession = true }
+            Button(tr("Mở thư mục phiên", "Open Session Folder"), systemImage: "folder") { NSWorkspace.shared.open(model.session.folderURL) }
             if !model.savedSessions.isEmpty {
                 Divider()
                 ForEach(model.savedSessions.prefix(15), id: \.self) { u in Button(u.lastPathComponent) { model.openSession(u) } }
             }
-        } label: { Label("Phiên chụp", systemImage: "folder") }
-        .help("Phiên chụp")
+        } label: { Label(tr("Phiên chụp", "Session"), systemImage: "folder") }
+        .help(tr("Phiên chụp", "Session"))
     }
 }
 
@@ -106,12 +106,12 @@ struct ViewPicker: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        Picker("Chế độ xem", selection: $model.grid) {
-            Label("Xem lớn", systemImage: "photo").tag(false)
-            Label("Lưới ảnh", systemImage: "square.grid.2x2").tag(true)
+        Picker(tr("Chế độ xem", "View"), selection: $model.grid) {
+            Label(tr("Xem lớn", "Viewer"), systemImage: "photo").tag(false)
+            Label(tr("Lưới ảnh", "Grid"), systemImage: "square.grid.2x2").tag(true)
         }
         .pickerStyle(.segmented)
-        .help("Xem lớn hoặc lưới ảnh")
+        .help(tr("Xem lớn hoặc lưới ảnh", "Viewer or grid"))
     }
 }
 
@@ -119,9 +119,9 @@ struct ViewToggles: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        Toggle(isOn: $model.showOriginal) { Label("Ảnh gốc", systemImage: "rectangle.righthalf.inset.filled") }.help("Xem ảnh gốc (⌘B)")
-        Toggle(isOn: $model.showClipping) { Label("Cháy/thiếu sáng", systemImage: "exclamationmark.triangle") }.help("Đánh dấu vùng cháy và thiếu sáng (⌘J)")
-        Toggle(isOn: $model.actualSize) { Label("100%", systemImage: "plus.magnifyingglass") }.help("Phóng 100%, kéo ảnh để di chuyển (⌘1)")
+        Toggle(isOn: $model.showOriginal) { Label(tr("Ảnh gốc", "Original"), systemImage: "rectangle.righthalf.inset.filled") }.help(tr("Xem ảnh gốc (⌘B)", "Show original (⌘B)"))
+        Toggle(isOn: $model.showClipping) { Label(tr("Cháy/thiếu sáng", "Clipping"), systemImage: "exclamationmark.triangle") }.help(tr("Đánh dấu vùng cháy và thiếu sáng (⌘J)", "Mark blown highlights and crushed shadows (⌘J)"))
+        Toggle(isOn: $model.actualSize) { Label("100%", systemImage: "plus.magnifyingglass") }.help(tr("Phóng 100%, kéo ảnh để di chuyển (⌘1)", "Zoom to 100%, drag to move around (⌘1)"))
     }
 }
 
@@ -130,24 +130,27 @@ struct AppearanceMenu: View {
     var body: some View {
         @Bindable var model = model
         Menu {
-            Picker("Giao diện", selection: $model.theme) {
+            Picker(tr("Giao diện", "Appearance"), selection: $model.theme) {
                 ForEach(Theme.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
             }.pickerStyle(.inline)
-            Picker("Thanh công cụ", selection: $model.panelOnLeft) {
-                Label("Bên trái", systemImage: "sidebar.left").tag(true)
-                Label("Bên phải", systemImage: "sidebar.right").tag(false)
+            Picker(tr("Thanh công cụ", "Tool panel"), selection: $model.panelOnLeft) {
+                Label(tr("Bên trái", "On the left"), systemImage: "sidebar.left").tag(true)
+                Label(tr("Bên phải", "On the right"), systemImage: "sidebar.right").tag(false)
             }.pickerStyle(.inline)
-        } label: { Label("Giao diện", systemImage: model.theme.icon) }
-        .help("Sáng, tối và vị trí thanh công cụ")
+            Picker(tr("Ngôn ngữ", "Language"), selection: $model.language) {
+                ForEach(Language.allCases) { Text($0.title).tag($0) }
+            }.pickerStyle(.inline)
+        } label: { Label(tr("Giao diện", "Appearance"), systemImage: model.theme.icon) }
+        .help(tr("Sáng, tối và vị trí thanh công cụ", "Appearance, panel side and language"))
     }
 }
 
 struct ExportButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Button { model.showExport = true } label: { Label("Xuất ảnh", systemImage: "square.and.arrow.up") }
+        Button { model.showExport = true } label: { Label(tr("Xuất ảnh", "Export"), systemImage: "square.and.arrow.up") }
             .disabled(model.session.photos.isEmpty)
-            .help("Xuất ảnh (⌘E)")
+            .help(tr("Xuất ảnh (⌘E)", "Export (⌘E)"))
     }
 }
 
@@ -156,19 +159,19 @@ struct OutputMenu: View {
     var body: some View {
         @Bindable var output = model.output
         Menu {
-            Section("Trình chiếu lên màn hình") {
+            Section(tr("Trình chiếu lên màn hình", "Show on display")) {
                 ForEach(output.displays) { d in
                     Button { output.toggle(d.id) } label: {
-                        Label(d.name + (d.isMainWindow ? " – đang chứa app" : ""), systemImage: output.activeID == d.id ? "checkmark" : "display")
+                        Label(d.name + (d.isMainWindow ? tr(" – đang chứa app", " – app is here") : ""), systemImage: output.activeID == d.id ? "checkmark" : "display")
                     }
                     .disabled(d.isMainWindow && output.activeID != d.id)
                 }
-                if output.displays.count < 2 { Text("Cắm màn hình ngoài và tắt phản chiếu (mirror) để dùng") }
+                if output.displays.count < 2 { Text(tr("Cắm màn hình ngoài và tắt phản chiếu (mirror) để dùng", "Connect a second display and turn off mirroring")) }
             }
-            Picker("Nội dung", selection: $output.mode) { ForEach(OutputMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.inline)
-            if output.isOn { Button("Tắt trình chiếu", systemImage: "xmark") { output.stop() } }
-        } label: { Label("Màn hình ngoài", systemImage: output.isOn ? "play.display" : "display.2") }
-        .help("Hiện ảnh toàn màn hình ngoài")
+            Picker(tr("Nội dung", "Content"), selection: $output.mode) { ForEach(OutputMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.inline)
+            if output.isOn { Button(tr("Tắt trình chiếu", "Stop Showing"), systemImage: "xmark") { output.stop() } }
+        } label: { Label(tr("Màn hình ngoài", "External Display"), systemImage: output.isOn ? "play.display" : "display.2") }
+        .help(tr("Hiện ảnh toàn màn hình ngoài", "Show the photo full screen on another display"))
     }
 }
 
@@ -200,12 +203,14 @@ struct EmptyState: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "camera.aperture").font(.system(size: 52, weight: .thin)).foregroundStyle(.secondary)
-            Text("Chưa có ảnh trong phiên này").font(.title2)
-            Text("Cắm máy ảnh rồi chụp, hoặc kéo ảnh vào đây.").foregroundStyle(.secondary)
-            Button("Chọn ảnh…", systemImage: "photo.badge.plus") { model.chooseFiles() }.controlSize(.large)
+            BrandMark(size: 84)
+            (Text("Alba").bold().foregroundStyle(Brand.text) + Text(" Studio").fontWeight(.light)).font(.system(size: 34))
+            Text(tr("Chưa có ảnh trong phiên này", "No photos in this session yet")).font(.title2)
+            Text(tr("Cắm máy ảnh rồi chụp, hoặc kéo ảnh vào đây.", "Connect a camera and shoot, or drop photos here.")).foregroundStyle(.secondary)
+            Button(tr("Chọn ảnh…", "Choose Photos…"), systemImage: "photo.badge.plus") { model.chooseFiles() }.controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -235,9 +240,9 @@ struct Viewer: View {
         let cropping = model.tool == .crop && !model.showOriginal
         ZStack {
             CanvasHost(model: model, grid: cropping, draggable: cropping).opacity(bad ? 0 : 1)
-                .accessibilityLabel(model.photo?.name ?? "Ảnh")
+                .accessibilityLabel(model.photo?.name ?? tr("Ảnh", "Photo"))
             if bad {
-                ContentUnavailableView("Không đọc được \(model.photo?.name ?? "ảnh")", systemImage: "photo.badge.exclamationmark", description: Text("File có thể đã bị di chuyển hoặc định dạng chưa được hỗ trợ."))
+                ContentUnavailableView(tr("Không đọc được \(model.photo?.name ?? "ảnh")", "Could not read \(model.photo?.name ?? "photo")"), systemImage: "photo.badge.exclamationmark", description: Text(tr("File có thể đã bị di chuyển hoặc định dạng chưa được hỗ trợ.", "The file may have moved, or its format is not supported yet.")))
             } else if !model.hasFrame { ProgressView().controlSize(.large) } else if model.actualSize && model.sharpening {
                 ProgressView().controlSize(.small).padding(8).background(.regularMaterial, in: Circle())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(12)
@@ -263,24 +268,24 @@ struct Thumb: View {
         .frame(height: height)
         .overlay(alignment: .bottomTrailing) {
             HStack(spacing: 3) {
-                if photo.needsLevelReview { badge("level", "Chưa chắc đường chân trời, hãy xem lại") }
-                if photo.backup == .failed { badge("externaldrive.badge.xmark", "Sao lưu lỗi") }
-                if photo.edited { badge("pencil", "Đã sửa riêng") }
+                if photo.needsLevelReview { badge("level", tr("Chưa chắc đường chân trời, hãy xem lại", "Horizon is uncertain, please check")) }
+                if photo.backup == .failed { badge("externaldrive.badge.xmark", tr("Sao lưu lỗi", "Backup failed")) }
+                if photo.edited { badge("pencil", tr("Đã sửa riêng", "Edited")) }
             }.padding(5)
         }
         .clipShape(RoundedRectangle(cornerRadius: 5))
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: focused ? 3 : 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Brand.primary : .clear, lineWidth: focused ? 3 : 1.5))
         .contentShape(Rectangle())
         .onTapGesture {
             let f = NSEvent.modifierFlags
             model.select(photo.id, command: f.contains(.command), shift: f.contains(.shift))
         }
         .contextMenu {
-            Button("Chép chỉnh sửa") { model.select(photo.id); model.copyEdits() }
-            Button("Dán chỉnh sửa") { if !model.selection.contains(photo.id) { model.select(photo.id) }; model.pasteEdits() }.disabled(model.clipboard == nil)
+            Button(tr("Chép chỉnh sửa", "Copy Edits")) { model.select(photo.id); model.copyEdits() }
+            Button(tr("Dán chỉnh sửa", "Paste Edits")) { if !model.selection.contains(photo.id) { model.select(photo.id) }; model.pasteEdits() }.disabled(model.clipboard == nil)
             Divider()
-            Button("Hiện file gốc trong Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) }
-            Button("Bỏ khỏi phiên") { if !model.selection.contains(photo.id) { model.select(photo.id) }; model.removeSelected() }
+            Button(tr("Hiện file gốc trong Finder", "Show Original File in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) }
+            Button(tr("Bỏ khỏi phiên", "Remove from Session")) { if !model.selection.contains(photo.id) { model.select(photo.id) }; model.removeSelected() }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(photo.name)
@@ -338,16 +343,16 @@ struct StatusBar: View {
                     if let v = p.info.focalLength { Text(String(format: "%gmm", v)) }
                 }.monospacedDigit().foregroundStyle(.secondary)
                 if p.needsLevelReview {
-                    Button("Xem lại cân ngang", systemImage: "level") { model.tool = .crop }.buttonStyle(.link)
+                    Button(tr("Xem lại cân ngang", "Check horizon"), systemImage: "level") { model.tool = .crop }.buttonStyle(.link)
                 }
             }
             Spacer()
             if model.export.running {
-                ProgressView(value: Double(model.export.done), total: Double(max(model.export.total, 1))).frame(width: 90)
-                Text("Xuất \(model.export.done)/\(model.export.total)").monospacedDigit()
+                ProgressView(value: Double(model.export.done), total: Double(max(model.export.total, 1))).tint(Brand.primary).frame(width: 90)
+                Text(tr("Xuất \(model.export.done)/\(model.export.total)", "Exporting \(model.export.done)/\(model.export.total)")).monospacedDigit()
             }
-            if model.selection.count > 1 { Text("Đang chọn \(model.selection.count) ảnh").foregroundStyle(.secondary) }
-            Toggle("Tự chuyển sang ảnh mới", isOn: $model.followNew).toggleStyle(.checkbox)
+            if model.selection.count > 1 { Text(tr("Đang chọn \(model.selection.count) ảnh", "\(model.selection.count) photos selected")).foregroundStyle(.secondary) }
+            Toggle(tr("Tự chuyển sang ảnh mới", "Jump to new photos"), isOn: $model.followNew).toggleStyle(.checkbox)
         }
         .font(.callout)
         .padding(.horizontal, 12)

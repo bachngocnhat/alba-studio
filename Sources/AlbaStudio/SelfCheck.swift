@@ -123,6 +123,9 @@ enum SelfCheck {
 
         m.theme = .dark
         await snap("00-empty")
+        m.theme = .light
+        await snap("00-empty-light")
+        m.theme = .dark
         m.importFiles([samples])
         await until("analysis") { m.session.photos.allSatisfy { $0.analysis != nil } }
         await until("thumbnails") { m.thumbnails.count == m.session.photos.count }
@@ -137,6 +140,12 @@ enum SelfCheck {
             m.tool = .light
             await mouse(m, window!, "light, all selected")
             m.select(m.session.photos.first { $0.name.hasPrefix("e_") }!.id)
+            m.tool = .frame
+            m.edit("film") { $0.frame.kind = .film }
+            await wait(0.5)
+            for f in FilmStyle.allCases { m.edit("film") { $0.frame.film = f }; await mouse(m, window!, "film frame \(f.rawValue), thickness") }
+            m.edit("film") { $0.frame.kind = .none }
+            m.tool = .light
             m.actualSize = true
             await wait(1)
             await mouse(m, window!, "light, 100 percent")
@@ -191,6 +200,23 @@ enum SelfCheck {
         expect("viewer changed photo", !same(e, await pixels()))
         m.select(m.session.photos.first { $0.name.hasPrefix("e_") }!.id)
         m.panelOnLeft = false
+        let spoken = m.language
+        for l in [Language.vietnamese, .english] {
+            m.language = l
+            for t in Tool.allCases {
+                m.tool = t
+                if t == .frame { m.edit("film") { $0.frame.kind = .film; $0.frame.film = .scan } }
+                await snap("20-\(l.rawValue)-\(t.rawValue)")
+            }
+            save(await pixels(), out.appendingPathComponent("20-\(l.rawValue)-canvas.png"))
+            m.showExport = true
+            await wait(0.8)
+            shot(window?.attachedSheet, out.appendingPathComponent("20-\(l.rawValue)-export.png"))
+            m.showExport = false
+            await wait(0.4)
+        }
+        m.language = spoken
+        m.edit("kind") { $0.frame.kind = .polaroid }
         m.theme = .dark
         m.tool = .effects
         await snap("06-effects-dark")
@@ -198,6 +224,15 @@ enum SelfCheck {
         await snap("07-info-dark")
         m.tool = .camera
         await snap("08-camera-dark")
+        m.tool = .light
+        let untouched = m.settings.manual
+        m.edit("accent") { $0.manual.contrast = 24; $0.manual.shadows = -18 }
+        await snap("08-accent-dark")
+        m.theme = .light
+        await snap("08-accent-light")
+        m.theme = .dark
+        m.edit("accent back") { $0.manual = untouched }
+        await wait(0.4)
 
         let start = Date()
         let old = m.frameCount
@@ -250,7 +285,7 @@ enum SelfCheck {
         expect("export files", (try? fm.contentsOfDirectory(atPath: target.path).count) == m.session.photos.count && m.export.problems.isEmpty)
 
         print("     displays: \(m.output.displays.map { "\($0.name)\($0.isMainWindow ? "*" : "")" })")
-        if let d = m.output.displays.first(where: { !$0.isMainWindow }) {
+        if ProcessInfo.processInfo.environment["ALBA_CHECK_UI"] == nil, let d = m.output.displays.first(where: { !$0.isMainWindow }) {
             m.output.toggle(d.id)
             await until("external display shows photo") { m.output.isOn && m.output.shown == m.focus }
             await wait(0.5)
@@ -294,6 +329,14 @@ enum SelfCheck {
         m.showExport = true
         await wait(0.8)
         shot(window?.attachedSheet, out.appendingPathComponent("10-export.png"))
+        m.showExport = false
+        if let old = ProcessInfo.processInfo.environment["ALBA_CHECK_SESSION"] {
+            await wait(0.5)
+            let count = (try? Session.load(URL(fileURLWithPath: old)))?.photos.count
+            m.openSession(URL(fileURLWithPath: old))
+            expect("older session opens, \(count ?? -1) photos", count != nil && m.session.photos.count == count && m.session.folder == old)
+            await snap("11-older-session")
+        }
         print("DONE")
         NSApp.terminate(nil)
     }

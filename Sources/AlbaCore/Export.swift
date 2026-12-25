@@ -22,7 +22,7 @@ public struct ExportOptions: Codable, Equatable, Sendable {
 public enum Exporter {
     public enum ExportError: LocalizedError {
         case render, write
-        public var errorDescription: String? { self == .render ? "Không dựng được ảnh" : "Không ghi được file" }
+        public var errorDescription: String? { self == .render ? tr("Không dựng được ảnh", "Could not render the photo") : tr("Không ghi được file", "Could not write the file") }
     }
 
     public static func export(_ source: URL, request: RenderRequest, options: ExportOptions, to url: URL, renderer: Renderer) throws {

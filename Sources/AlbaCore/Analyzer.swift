@@ -27,10 +27,39 @@ public enum Analyzer {
     }
 
     public static func autoTone(_ base: CIImage, context: CIContext) -> Adjustments {
-        autoTone(pixels: pixels(base, longEdge: 256, context: context).map { SIMD3($0.x, $0.y, $0.z) })
+        autoTone(pixels: pixels(base, longEdge: 256, context: context).map { SIMD3($0.x, $0.y, $0.z) }, face: face(base, context: context))
     }
 
-    public static func autoTone(pixels: [SIMD3<Float>]) -> Adjustments {
+    public struct FaceTone: Equatable, Sendable {
+        public var middle: Double
+        public var bright: Double
+        public init(middle: Double, bright: Double) {
+            self.middle = middle
+            self.bright = bright
+        }
+    }
+
+    public static func face(_ base: CIImage, context: CIContext) -> FaceTone? {
+        let k = min(1, 800 / max(base.extent.width, base.extent.height))
+        let image = k < 1 ? ImageLoader.scale(base, k) : base
+        let e = image.extent
+        guard let cg = context.createCGImage(image, from: e) else { return nil }
+        let request = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(cgImage: cg).perform([request])
+        let boxes = (request.results ?? []).map(\.boundingBox).filter { $0.height * e.height > max(e.width, e.height) * 0.07 }
+        guard let largest = boxes.map(\.height).max() else { return nil }
+        var lum: [Float] = []
+        for b in boxes where b.height > largest * 0.6 {
+            let area = CGRect(x: e.minX + b.minX * e.width, y: e.minY + b.minY * e.height, width: b.width * e.width, height: b.height * e.height)
+            let skin = area.insetBy(dx: area.width * 0.18, dy: area.height * 0.18).integral.intersection(e)
+            if skin.width > 4 && skin.height > 4 { lum += pixels(image.cropped(to: skin), longEdge: 64, context: context).map { max(ColorBaker.luma(SIMD3($0.x, $0.y, $0.z)), 0) } }
+        }
+        guard lum.count > 16 else { return nil }
+        lum.sort()
+        return FaceTone(middle: Double(lum[lum.count / 2]), bright: Double(lum[lum.count * 85 / 100]))
+    }
+
+    public static func autoTone(pixels: [SIMD3<Float>], face: FaceTone? = nil) -> Adjustments {
         var a = Adjustments()
         guard pixels.count > 16 else { return a }
         let lum = pixels.map { max(ColorBaker.luma($0), 0) }.sorted()
@@ -42,6 +71,10 @@ public enum Analyzer {
         let wanted = log2(Double(ColorBaker.toLinear(Float(target))) / max(Double(ColorBaker.toLinear(Float(key))), 1e-4))
         var ev = min(max(wanted * 0.65, -2), 3)
         if ev > 0 { ev = min(ev, max(0, log2(1.7 / max(pct(0.97), 1e-4)))) }
+        if let face {
+            if ev > 0 { ev = min(ev, max(0, log2(Double(ColorBaker.toLinear(0.66)) / max(face.bright, 1e-4)))) }
+            if ev < 0 { ev = min(0, max(ev, log2(Double(ColorBaker.toLinear(0.6)) / max(face.middle, 1e-4)))) }
+        }
         if abs(ev) < 0.05 { ev = 0 }
         let k = pow(2, ev)
         let p1 = gamma(pct(0.01) * k), p10 = gamma(pct(0.1) * k), p99 = gamma(pct(0.99) * k), p995 = gamma(pct(0.995) * k)

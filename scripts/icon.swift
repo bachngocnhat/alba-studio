@@ -2,48 +2,45 @@ import AppKit
 
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+let space = CGColorSpace(name: CGColorSpace.sRGB)!
+
+func color(_ h: UInt32, _ a: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: a)
+}
 
 func draw(_ px: Int) -> Data {
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let c = NSGraphicsContext.current!.cgContext
+    let c = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     c.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024)
     let body = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 186, cornerHeight: 186, transform: nil)
-    c.addPath(body)
-    c.setFillColor(CGColor(red: 0.13, green: 0.15, blue: 0.17, alpha: 1))
-    c.fillPath()
-    let center = CGPoint(x: 512, y: 512)
-    let colors: [(CGFloat, CGFloat, CGFloat)] = [(0.95, 0.72, 0.29), (0.91, 0.45, 0.32), (0.72, 0.33, 0.45), (0.29, 0.42, 0.62), (0.24, 0.62, 0.66), (0.55, 0.74, 0.47)]
-    func at(_ r: CGFloat, _ deg: CGFloat) -> CGPoint { CGPoint(x: center.x + r * cos(deg * .pi / 180), y: center.y + r * sin(deg * .pi / 180)) }
     c.saveGState()
-    c.addEllipse(in: CGRect(x: 212, y: 212, width: 600, height: 600))
-    c.clip()
-    for i in 0..<6 {
-        let a = CGFloat(i) * 60
-        c.move(to: at(130, a))
-        c.addLine(to: at(130, a + 60))
-        c.addLine(to: at(620, a + 118))
-        c.addLine(to: at(620, a + 58))
-        c.closePath()
-        c.setFillColor(CGColor(red: colors[i].0, green: colors[i].1, blue: colors[i].2, alpha: 1))
-        c.fillPath()
-    }
-    c.setStrokeColor(CGColor(red: 0.13, green: 0.15, blue: 0.17, alpha: 1))
-    c.setLineWidth(12)
-    for i in 0..<6 {
-        c.move(to: at(130, CGFloat(i) * 60))
-        c.addLine(to: at(620, CGFloat(i) * 60 + 58))
-        c.strokePath()
-    }
-    c.restoreGState()
-    c.move(to: at(130, 0))
-    for i in 1..<6 { c.addLine(to: at(130, CGFloat(i) * 60)) }
-    c.closePath()
-    c.setFillColor(CGColor(red: 0.96, green: 0.96, blue: 0.95, alpha: 1))
+    c.setShadow(offset: CGSize(width: 0, height: -10 * CGFloat(px) / 1024), blur: 24 * CGFloat(px) / 1024, color: color(0, 0.3))
+    c.addPath(body)
+    c.setFillColor(color(0xFF6B3D))
     c.fillPath()
-    NSGraphicsContext.restoreGraphicsState()
-    return rep.representation(using: .png, properties: [:])!
+    c.restoreGState()
+    c.addPath(body)
+    c.clip()
+    func shade(_ from: UInt32, _ to: UInt32, _ top: CGFloat, _ bottom: CGFloat) {
+        let g = CGGradient(colorsSpace: space, colors: [color(from), color(to)] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(g, start: CGPoint(x: 512, y: top), end: CGPoint(x: 512, y: bottom), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+    shade(0xFA5A2C, 0xFF8A57, 924, 330)
+    let glow = CGGradient(colorsSpace: space, colors: [color(0xFFD08A, 0.85), color(0xFFD08A, 0)] as CFArray, locations: [0, 1])!
+    c.drawRadialGradient(glow, startCenter: CGPoint(x: 512, y: 330), startRadius: 0, endCenter: CGPoint(x: 512, y: 330), endRadius: 400, options: [])
+    c.addEllipse(in: CGRect(x: 390, y: 208, width: 244, height: 244))
+    c.setFillColor(color(0xFFE08A))
+    c.fillPath()
+    c.saveGState()
+    c.clip(to: CGRect(x: 0, y: 0, width: 1024, height: 330))
+    shade(0x2B2430, 0x1C1A22, 330, 100)
+    c.restoreGState()
+    c.addLines(between: [CGPoint(x: 272, y: 272), CGPoint(x: 512, y: 748), CGPoint(x: 752, y: 272)])
+    c.setStrokeColor(color(0xFFF8F1))
+    c.setLineWidth(100)
+    c.setLineCap(.round)
+    c.setLineJoin(.round)
+    c.strokePath()
+    return NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
 }
 
 for s in [16, 32, 128, 256, 512] {

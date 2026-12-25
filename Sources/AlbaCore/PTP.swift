@@ -17,9 +17,9 @@ public enum PTPError: LocalizedError {
     case code(UInt16, UInt16), malformed, busy
     public var errorDescription: String? {
         switch self {
-        case let .code(op, rc): return String(format: "Máy ảnh từ chối lệnh 0x%04X (mã 0x%04X)", op, rc)
-        case .malformed: return "Dữ liệu từ máy ảnh không đúng định dạng"
-        case .busy: return "Máy ảnh đang bận"
+        case let .code(op, rc): return String(format: tr("Máy ảnh từ chối lệnh 0x%04X (mã 0x%04X)", "The camera refused command 0x%04X (code 0x%04X)"), op, rc)
+        case .malformed: return tr("Dữ liệu từ máy ảnh không đúng định dạng", "The camera sent data in an unexpected format")
+        case .busy: return tr("Máy ảnh đang bận", "The camera is busy")
         }
     }
 }
@@ -207,7 +207,7 @@ public struct CameraStatus: Equatable, Sendable {
         if let v = p[0xD249], v >= 0 { remainingShots = Int(v) }
         if let v = p[0xD21E] {
             let base = v & 0xFFFFFF
-            iso = base == 0xFFFFFF ? "Tự động" : "\(base)"
+            iso = base == 0xFFFFFF ? tr("Tự động", "Auto") : "\(base)"
         }
         if let v = p[0xD20D] {
             let n = v >> 16 & 0xFFFF, d = v & 0xFFFF

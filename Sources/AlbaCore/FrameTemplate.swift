@@ -19,8 +19,8 @@ public struct FrameTemplate: Codable, Identifiable, Equatable, Sendable {
         case unreadable, opaque
         public var errorDescription: String? {
             switch self {
-            case .unreadable: return "Không đọc được file khung"
-            case .opaque: return "Khung cần có vùng trong suốt để đặt ảnh vào"
+            case .unreadable: return tr("Không đọc được file khung", "Could not read the frame file")
+            case .opaque: return tr("Khung cần có vùng trong suốt để đặt ảnh vào", "The frame needs a transparent area for the photo")
             }
         }
     }

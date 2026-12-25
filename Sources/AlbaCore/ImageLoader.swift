@@ -24,7 +24,7 @@ public struct PhotoInfo: Codable, Equatable, Sendable {
 public enum ImageLoader {
     public enum LoadError: LocalizedError {
         case unreadable
-        public var errorDescription: String? { "Không đọc được ảnh này" }
+        public var errorDescription: String? { tr("Không đọc được ảnh này", "Could not read this photo") }
     }
 
     public static let linearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
@@ -83,7 +83,7 @@ public enum ImageLoader {
 
     public static func scale(_ image: CIImage, _ k: CGFloat) -> CIImage {
         let target = CGRect(x: 0, y: 0, width: (image.extent.width * k).rounded(), height: (image.extent.height * k).rounded())
-        return image.clampedToExtent()
+        return image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY)).clampedToExtent()
             .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
             .cropped(to: target)
     }

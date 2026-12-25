@@ -212,7 +212,7 @@ final class LiveEngine {
     private func finish(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ target: LiveChannel) -> CIImage {
         if target == .main && frame.original { return base }
         let marked = target == .main && frame.clipping ? renderer.clipping(developed) : developed
-        return renderer.framed(marked, frame.request)
+        return renderer.framed(marked, frame.request, fast: frame.fast)
     }
 
     private func zoomed(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ report: inout LiveReport) -> CIImage {
