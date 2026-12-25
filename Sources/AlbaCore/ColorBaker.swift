@@ -218,6 +218,7 @@ public enum ColorBaker {
             var hsl = toHSL(v)
             if hsl.s > 1e-4 {
                 let chroma = min(hsl.s * 2, 1)
+                let pale = min((v.max() - v.min()) / 0.2, 1)
                 var satFactor: Float = 1
                 var lum: Float = 0
                 var shift: Float = 0
@@ -225,6 +226,7 @@ public enum ColorBaker {
                     shift += bandValue(hsl.h, p.hue) * 30
                     satFactor *= 1 + bandValue(hsl.h, p.bandSaturation)
                     lum = bandValue(hsl.h, p.bandLuminance) * chroma
+                    if lum < 0 { lum *= mix(1, pale, min(max((hsl.l - 0.6) / 0.25, 0), 1)) }
                 }
                 if p.hasPrimaries {
                     for i in 0..<3 {

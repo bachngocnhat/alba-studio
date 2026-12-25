@@ -423,23 +423,32 @@ struct FramePanel: View {
     var body: some View {
         let s = model.settings
         Group2(title: tr("Kiểu khung", "Frame style")) {
-            Segments(title: tr("Kiểu khung", "Frame style"), selection: kind, items: [
-                (tr("Không", "None"), .none), (tr("Viền", "Border"), .border), ("Polaroid", .polaroid), ("Film", .film), ("PNG", .png)
-            ])
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                ForEach(kinds, id: \.1) { k in tile(k.0, on: s.frame.kind == k.1) { choose(k.1) } }
+            }
         }
         if s.frame.kind == .border || s.frame.kind == .polaroid {
             SliderRow(title: tr("Độ dày", "Thickness"), path: \.frame.width, range: 1...15, reset: 4, format: "%.1f%%")
             ColorPicker(tr("Màu viền", "Border color"), selection: color, supportsOpacity: false)
         }
+        if s.frame.kind == .shot {
+            let info = model.usesDefaults ? nil : model.photo?.info
+            SliderRow(title: tr("Độ dày", "Thickness"), path: \.frame.width, range: 1...15, reset: ShotCaption.defaultWidth, format: "%.1f%%")
+            ColorPicker(tr("Màu viền", "Border color"), selection: color, supportsOpacity: false)
+            Group2(title: tr("Dòng chữ", "Caption")) {
+                words(tr("Mở đầu", "Lead"), "Shot on", \.frame.captionLead)
+                words(tr("Tên máy", "Camera"), info.map(ShotCaption.cameraName).flatMap { $0.isEmpty ? nil : $0 } ?? tr("Tự lấy từ ảnh", "From the photo"), \.frame.captionName)
+                Toggle(tr("Hãng máy", "Brand"), isOn: model.binding(\.frame.captionBrand)).toggleStyle(AlbaSwitch())
+                Toggle(tr("Thông số chụp", "Shooting data"), isOn: model.binding(\.frame.captionDetails)).toggleStyle(AlbaSwitch())
+                if let info, info.camera == nil {
+                    Text(tr("Ảnh này không ghi tên máy. Bạn có thể tự nhập ở trên.", "This photo does not name its camera. You can type it above.")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
         if s.frame.kind == .film {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                 ForEach(FilmStyle.allCases, id: \.self) { f in
-                    let on = s.frame.film == f
-                    Button { model.edit("film") { $0.frame.film = f } } label: {
-                        Text(name(f)).font(.callout).frame(maxWidth: .infinity).padding(.vertical, 8)
-                            .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
-                    }.buttonStyle(.plain)
+                    tile(name(f), on: s.frame.film == f) { model.edit("film") { $0.frame.film = f } }
                 }
             }
             SliderRow(title: tr("Độ dày", "Thickness"), path: \.frame.width, range: 1...15, reset: 4, format: "%.1f%%")
@@ -479,13 +488,36 @@ struct FramePanel: View {
         }
     }
 
-    private var kind: Binding<FrameKind> {
-        Binding(get: { model.settings.frame.kind }, set: { k in
-            model.edit("frameKind") {
-                $0.frame.kind = k
-                if k == .png && $0.frame.templateID == nil { $0.frame.templateID = model.frames.first?.id }
-            }
-        })
+    private var kinds: [(String, FrameKind)] {
+        [(tr("Không", "None"), .none), (tr("Viền", "Border"), .border), ("Polaroid", .polaroid), ("Shot on", .shot), ("Film", .film), ("PNG", .png)]
+    }
+
+    private func tile(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.callout).lineLimit(1).frame(maxWidth: .infinity).padding(.vertical, 8)
+                .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func choose(_ k: FrameKind) {
+        model.edit("frameKind") {
+            if k == .shot && $0.frame.width == 4 { $0.frame.width = ShotCaption.defaultWidth }
+            if k != .shot && $0.frame.width == ShotCaption.defaultWidth { $0.frame.width = 4 }
+            $0.frame.kind = k
+            if k == .png && $0.frame.templateID == nil { $0.frame.templateID = model.frames.first?.id }
+        }
+    }
+
+    private func words(_ title: String, _ prompt: String, _ path: WritableKeyPath<EditSettings, String>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField(title, text: model.binding(path), prompt: Text(prompt)).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 170)
+        }
     }
 
     private var color: Binding<Color> {

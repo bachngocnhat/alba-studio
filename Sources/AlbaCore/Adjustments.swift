@@ -125,7 +125,7 @@ public struct CropSettings: Codable, Equatable, Sendable {
     public var ratio: Double? { ratioWidth > 0 && ratioHeight > 0 ? ratioWidth / ratioHeight : nil }
 }
 
-public enum FrameKind: String, Codable, CaseIterable, Sendable { case none, border, polaroid, film, png }
+public enum FrameKind: String, Codable, CaseIterable, Sendable { case none, border, polaroid, film, png, shot }
 
 public struct FrameSettings: Codable, Equatable, Sendable {
     public var kind: FrameKind = .none
@@ -136,6 +136,10 @@ public struct FrameSettings: Codable, Equatable, Sendable {
     public var wear = 35.0
     public var stain = 45.0
     public var seed = 1
+    public var captionLead = "Shot on"
+    public var captionName = ""
+    public var captionBrand = true
+    public var captionDetails = true
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -148,6 +152,10 @@ public struct FrameSettings: Codable, Equatable, Sendable {
         wear = try c.decodeIfPresent(Double.self, forKey: .wear) ?? wear
         stain = try c.decodeIfPresent(Double.self, forKey: .stain) ?? stain
         seed = try c.decodeIfPresent(Int.self, forKey: .seed) ?? seed
+        captionLead = try c.decodeIfPresent(String.self, forKey: .captionLead) ?? captionLead
+        captionName = try c.decodeIfPresent(String.self, forKey: .captionName) ?? captionName
+        captionBrand = try c.decodeIfPresent(Bool.self, forKey: .captionBrand) ?? captionBrand
+        captionDetails = try c.decodeIfPresent(Bool.self, forKey: .captionDetails) ?? captionDetails
     }
 }
 

@@ -6,8 +6,8 @@ A native Mac app for tethered shooting. Photos appear as you shoot, get an autom
 
 - **Tethering:** Sony cameras over USB, plus watching any folder for new photos.
 - **RAW editing:** automatic light and color, tone and color sliders, grain, blur, horizon leveling and cropping.
-- **Presets:** 39 looks (compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs.
-- **Frames:** plain border, Polaroid, film frames with worn edges and stains (including a thin rough white scan border), and your own transparent PNG frames.
+- **Presets:** 45 looks (Japanese countryside, compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs.
+- **Frames:** plain border, Polaroid, film frames with worn edges and stains (including a thin rough white scan border), a white "Shot on" frame with the camera name and shooting data, and your own transparent PNG frames.
 - **Batch work:** copy edits across photos and export many at once as JPEG or 16-bit TIFF, with optional `.xmp` files for Camera Raw.
 - **Studio tools:** external display output, histogram, clipping warnings, zoom up to 400%, before/after comparison and a second copy of the originals.
 - **Languages:** English and Vietnamese. Change it from the appearance menu in the toolbar.

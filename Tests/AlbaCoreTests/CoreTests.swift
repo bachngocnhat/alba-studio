@@ -213,6 +213,41 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(ColorBaker.toGamma(p[20 * 300 + 150].z), 0.95, accuracy: 0.03)
     }
 
+    func testShotCaption() throws {
+        func info(_ make: String?, _ model: String?) -> PhotoInfo { var i = PhotoInfo(); i.make = make; i.camera = model; return i }
+        let names: [(String?, String, String, String)] = [
+            ("SONY", "ILCE-1", "α1", "SONY"), ("SONY", "ILCE-7M4", "α7 IV", "SONY"), ("SONY", "ILCE-7RM5", "α7R V", "SONY"), (nil, "ZV-E10", "ZV-E10", "SONY"),
+            ("SONY", "ZV-E10M2", "ZV-E10 II", "SONY"), ("SONY", "ILCE-6400", "α6400", "SONY"), ("SONY", "ILME-FX3", "FX3", "SONY"),
+            ("FUJIFILM", "X-T30 II", "X-T30 II", "FUJIFILM"), ("NIKON CORPORATION", "NIKON Z 6_2", "Z6 II", "NIKON"), ("NIKON CORPORATION", "NIKON D850", "D850", "NIKON"),
+            ("Canon", "Canon EOS 6D Mark II", "EOS 6D Mark II", "Canon"), ("RICOH IMAGING COMPANY, LTD.", "RICOH GR III", "GR III", "RICOH")
+        ]
+        for (make, model, name, brand) in names {
+            XCTAssertEqual(ShotCaption.cameraName(info(make, model)), name)
+            XCTAssertEqual(ShotCaption.brandName(info(make, model)), brand)
+        }
+        var i = info("FUJIFILM", "X-T30 II")
+        i.focalLength = 56; i.aperture = 3.6; i.shutter = 1.0 / 800; i.iso = 160
+        var s = EditSettings()
+        s.autoEnabled = false; s.frame.kind = .shot; s.frame.width = ShotCaption.defaultWidth
+        XCTAssertEqual(ShotCaption(s.frame, i).details, "56mm  f/3.6  1/800s  ISO160")
+        XCTAssertTrue(ShotCaption(s.frame, PhotoInfo()).isEmpty)
+        for size in [CGSize(width: 1900, height: 1268), CGSize(width: 800, height: 1200), CGSize(width: 240, height: 160)] {
+            let base = CIImage(color: CIColor(red: 0.2, green: 0.4, blue: 0.3)).cropped(to: CGRect(origin: .zero, size: size))
+            for hex in ["FFFFFF", "101010"] {
+                s.frame.colorHex = hex
+                let r = RenderRequest(settings: s, analysis: PhotoAnalysis(), info: i), place = renderer.placement(size, r)
+                let out = renderer.cgImage(renderer.render(base, r))!
+                XCTAssertEqual(CGSize(width: out.width, height: out.height), place.canvas)
+                let band = CGRect(x: 0, y: CGFloat(out.height) - place.origin.y + 1, width: CGFloat(out.width), height: place.origin.y - 1)
+                let light = Analyzer.pixels(CIImage(cgImage: out.cropping(to: band)!), longEdge: 600, context: renderer.context).map(\.y)
+                XCTAssertGreaterThan(light.max()! - light.min()!, 0.2, "\(size) \(hex)")
+            }
+        }
+        let old = try JSONDecoder().decode(FrameSettings.self, from: Data("{\"kind\":\"border\"}".utf8))
+        XCTAssertEqual(old.captionLead, "Shot on")
+        XCTAssertTrue(old.captionDetails)
+    }
+
     func testLUT() throws {
         var text = "TITLE \"t\"\nLUT_3D_SIZE 2\n"
         for b in 0..<2 { for g in 0..<2 { for r in 0..<2 { text += "\(b) \(g) \(r)\n" } } }

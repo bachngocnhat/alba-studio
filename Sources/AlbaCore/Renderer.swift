@@ -18,15 +18,17 @@ public struct RenderRequest {
     public var lut: CubeLUT?
     public var template: FrameTemplate?
     public var frameImage: CIImage?
+    public var info: PhotoInfo?
 
     public init(settings: EditSettings, analysis: PhotoAnalysis, preset: Preset? = nil, lut: CubeLUT? = nil,
-                template: FrameTemplate? = nil, frameImage: CIImage? = nil) {
+                template: FrameTemplate? = nil, frameImage: CIImage? = nil, info: PhotoInfo? = nil) {
         self.settings = settings
         self.analysis = analysis
         self.preset = preset
         self.lut = lut
         self.template = template
         self.frameImage = frameImage
+        self.info = info
     }
 
     public var adjustments: Adjustments {
@@ -50,6 +52,7 @@ public final class Renderer {
     private lazy var clipCube = ColorBaker.clippingCube()
     private var cubes: [(Adjustments, String?, Double, Int, Data)] = []
     private var films: [(FilmFrame.Key, CIImage)] = []
+    private var captions: [(ShotCaption.Key, CIImage)] = []
     private let lock = NSLock()
 
     public init() {
@@ -162,6 +165,10 @@ public final class Renderer {
             let side = (max(size.width, size.height) * r.settings.frame.width / 100).rounded()
             let bottom = r.settings.frame.kind == .polaroid ? (side * 3.2).rounded() : side
             return (CGSize(width: size.width + side * 2, height: size.height + side + bottom), CGPoint(x: side, y: bottom))
+        case .shot:
+            let long = max(size.width, size.height), side = (long * r.settings.frame.width / 100).rounded()
+            let bottom = side + (long * 0.102).rounded()
+            return (CGSize(width: size.width + side * 2, height: size.height + side + bottom), CGPoint(x: side, y: bottom))
         case .film:
             let m = FilmFrame.margins(r.settings.frame.film, size, r.settings.frame.width)
             return (CGSize(width: size.width + m.x * 2, height: size.height + m.y * 2), CGPoint(x: m.x, y: m.y))
@@ -195,6 +202,24 @@ public final class Renderer {
         return image
     }
 
+    private func caption(_ r: RenderRequest, _ size: CGSize, _ canvas: CGSize) -> CIImage? {
+        let words = ShotCaption(r.settings.frame, r.info)
+        guard !words.isEmpty else { return nil }
+        let paper = Self.color(r.settings.frame.colorHex)
+        let key = ShotCaption.Key(caption: words, unit: Int(max(size.width, size.height).rounded()), limit: Int(canvas.width * 0.9),
+                                  light: 0.2126 * paper.red + 0.7152 * paper.green + 0.0722 * paper.blue > 0.5)
+        lock.lock()
+        let hit = captions.first { $0.0 == key }?.1
+        lock.unlock()
+        if let hit { return hit }
+        guard let image = ShotCaption.draw(key).map({ CIImage(cgImage: $0) }) else { return nil }
+        lock.lock()
+        captions.append((key, image))
+        if captions.count > 12 { captions.removeFirst() }
+        lock.unlock()
+        return image
+    }
+
     public func framed(_ image: CIImage, _ r: RenderRequest, fast: Bool = false) -> CIImage {
         let p = placement(image.extent.size, r)
         let canvas = CGRect(origin: .zero, size: p.canvas)
@@ -203,6 +228,12 @@ public final class Renderer {
         case .border, .polaroid:
             return image.transformed(by: CGAffineTransform(translationX: p.origin.x, y: p.origin.y))
                 .composited(over: CIImage(color: Self.color(r.settings.frame.colorHex)).cropped(to: canvas)).cropped(to: canvas)
+        case .shot:
+            let placed = image.transformed(by: CGAffineTransform(translationX: p.origin.x, y: p.origin.y))
+                .composited(over: CIImage(color: Self.color(r.settings.frame.colorHex)).cropped(to: canvas)).cropped(to: canvas)
+            guard let words = caption(r, image.extent.size, p.canvas) else { return placed }
+            return words.transformed(by: CGAffineTransform(translationX: ((canvas.width - words.extent.width) / 2).rounded(), y: ((p.origin.y - words.extent.height) / 2).rounded()))
+                .composited(over: placed).cropped(to: canvas)
         case .film:
             let photo = CGRect(origin: p.origin, size: image.extent.size)
             let placed = image.transformed(by: CGAffineTransform(translationX: p.origin.x, y: p.origin.y)).composited(over: CIImage(color: .black).cropped(to: canvas))

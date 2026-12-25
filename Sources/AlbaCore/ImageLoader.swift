@@ -4,6 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 public struct PhotoInfo: Codable, Equatable, Sendable {
+    public var make: String?
     public var camera: String?
     public var lens: String?
     public var iso: Int?
@@ -44,6 +45,7 @@ public enum ImageLoader {
         if let o = p[kCGImagePropertyOrientation] as? Int, o >= 5 { swap(&r.width, &r.height) }
         let tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        r.make = tiff[kCGImagePropertyTIFFMake] as? String
         r.camera = tiff[kCGImagePropertyTIFFModel] as? String
         r.lens = exif[kCGImagePropertyExifLensModel] as? String
         r.iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first

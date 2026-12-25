@@ -19,7 +19,45 @@ extension Preset {
         let fuji = tr("Kiểu Fujifilm", "Fujifilm style"), ricoh = tr("Kiểu Ricoh GR", "Ricoh GR style")
         let film = tr("Phim màu và đen trắng", "Film stocks"), vintage = "Vintage", basic = tr("Cơ bản", "Basic")
         let compact = tr("Phim máy compact", "Compact camera film"), fair = tr("Da trắng hồng", "Fair pink skin")
+        let country = tr("Đồng quê Nhật", "Japanese countryside")
         return [
+            make(country, "country.dusk", tr("Chiều tà", "Golden dusk")) {
+                $0.temperature = 25; $0.tint = -9; $0.saturation = 0; $0.curve = [CurvePoint(0, 9), CurvePoint(55, 44), CurvePoint(128, 114), CurvePoint(200, 178), CurvePoint(255, 222)]
+                $0.hue = [6, 1, -36, -41, -24, -35, -21, 0]; $0.bandSaturation = [-10, 20, -11, -17, 9, 1, 1, 0]; $0.bandLuminance = [-20, -14, -28, -15, 2, 12, 7, 0]
+                $0.gradeShadow = GradeZone(hue: 188, saturation: 31); $0.gradeMidtone = GradeZone(hue: 28, saturation: 20); $0.gradeHighlight = GradeZone(hue: 47, saturation: 45)
+                $0.texture = -6; $0.grain = 6; $0.vignette = -10
+            },
+            make(country, "country.late", tr("Nắng muộn", "Late sun")) {
+                $0.temperature = 25; $0.tint = -15; $0.saturation = 15; $0.curve = [CurvePoint(0, 4), CurvePoint(55, 50), CurvePoint(128, 128), CurvePoint(200, 194), CurvePoint(255, 240)]
+                $0.hue = [8, 4, -37, -53, -31, -51, -31, 0]; $0.bandSaturation = [-12, 13, 29, -16, 11, -5, -3, 0]; $0.bandLuminance = [-5, 8, -20, 8, 28, 28, 17, 0]
+                $0.gradeShadow = GradeZone(hue: 201, saturation: 25); $0.gradeMidtone = GradeZone(hue: 25, saturation: 12); $0.gradeHighlight = GradeZone(hue: 43, saturation: 45)
+                $0.texture = -6; $0.grain = 6
+            },
+            make(country, "country.paddy", tr("Ruộng nước", "Rice paddy")) {
+                $0.temperature = -17; $0.tint = 15; $0.saturation = -7; $0.curve = [CurvePoint(0, 47), CurvePoint(55, 67), CurvePoint(128, 138), CurvePoint(200, 195), CurvePoint(255, 234)]
+                $0.hue = [-12, -14, -7, -15, -15, -43, -26, 0]; $0.bandSaturation = [7, -1, -8, 7, 2, -7, -4, 0]; $0.bandLuminance = [6, 3, -5, -5, -1, 1, 1, 0]
+                $0.gradeShadow = GradeZone(hue: 175, saturation: 22); $0.gradeMidtone = GradeZone(hue: 206, saturation: 25); $0.gradeHighlight = GradeZone(hue: 20, saturation: 45)
+                $0.texture = -10; $0.grain = 6
+            },
+            make(country, "country.road", tr("Quán ven đường", "Roadside shop")) {
+                $0.temperature = 25; $0.tint = 2; $0.saturation = 12; $0.curve = [CurvePoint(0, 19), CurvePoint(55, 53), CurvePoint(128, 127), CurvePoint(200, 192), CurvePoint(255, 230)]
+                $0.hue = [6, -10, 1, 15, 2, -38, -23, 0]; $0.bandSaturation = [-6, 1, -32, 17, 16, 1, 1, 0]; $0.bandLuminance = [-5, 11, -14, -3, 1, 10, 6, 0]
+                $0.gradeShadow = GradeZone(hue: 177, saturation: 12); $0.gradeMidtone = GradeZone(hue: 148, saturation: 9); $0.gradeHighlight = GradeZone(hue: 29, saturation: 45)
+                $0.texture = -6; $0.grain = 6
+            },
+            make(country, "country.summer", tr("Đồng lúa mùa hè", "Summer field")) {
+                $0.temperature = 25; $0.tint = 15; $0.saturation = 20; $0.curve = [CurvePoint(0, 27), CurvePoint(55, 71), CurvePoint(128, 139), CurvePoint(200, 191), CurvePoint(255, 232)]
+                $0.hue = [8, -14, 4, 20, -21, -46, -28, 0]; $0.bandSaturation = [-8, -3, -7, 23, 14, -8, -5, 0]; $0.bandLuminance = [7, 17, -10, -3, 11, 20, 12, 0]
+                $0.gradeShadow = GradeZone(hue: 187, saturation: 15); $0.gradeMidtone = GradeZone(hue: 131, saturation: 13); $0.gradeHighlight = GradeZone(hue: 27, saturation: 45)
+                $0.texture = -6; $0.grain = 6
+            },
+            make(country, "country.rain", tr("Trước cơn mưa", "Before the rain")) {
+                $0.temperature = 25; $0.tint = 15; $0.saturation = 6; $0.curve = [CurvePoint(0, 21), CurvePoint(55, 53), CurvePoint(128, 107), CurvePoint(200, 181), CurvePoint(255, 232)]
+                $0.hue = [14, -4, 4, 16, -14, -50, -30, 0]; $0.bandSaturation = [6, -28, 14, 13, -34, -45, -27, 0]; $0.bandLuminance = [-9, 18, 2, -9, -25, -22, -13, 0]
+                $0.gradeShadow = GradeZone(hue: 204, saturation: 43); $0.gradeMidtone = GradeZone(hue: 66, saturation: 10); $0.gradeHighlight = GradeZone(hue: 40, saturation: 45)
+                $0.clarity = 8; $0.grain = 8
+            },
+
             make(compact, "compact.day", tr("Nắng trong", "Clear daylight")) {
                 $0.exposure = 0.14; $0.contrast = 24; $0.whites = 12; $0.saturation = -20; $0.curve = compactCurve
                 $0.hue = [4, -2, 6, -50, -8, -46, 0, 0]; $0.bandSaturation = [12, -4, -2, 0, 0, -26, -24, 0]

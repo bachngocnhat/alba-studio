@@ -226,6 +226,11 @@ enum SelfCheck {
                 await snap("20-\(l.rawValue)-\(t.rawValue)")
             }
             save(await pixels(), out.appendingPathComponent("20-\(l.rawValue)-canvas.png"))
+            m.tool = .frame
+            m.edit("shot") { $0.frame.kind = .shot; $0.frame.width = ShotCaption.defaultWidth }
+            await snap("22-\(l.rawValue)-shot")
+            save(await pixels(), out.appendingPathComponent("22-\(l.rawValue)-shot-canvas.png"))
+            m.edit("shot off") { $0.frame.kind = .film; $0.frame.width = 4 }
             m.showExport = true
             await wait(0.8)
             shot(window?.attachedSheet, out.appendingPathComponent("20-\(l.rawValue)-export.png"))
@@ -341,6 +346,11 @@ enum SelfCheck {
             for _ in 0..<20 { await press(125) }
             expect("down moves through presets", m.settings.presetID == order[19])
             await snap("20-keys-preset")
+            m.choosePreset("builtin.country.summer")
+            await wait(0.6)
+            await snap("21-country")
+            m.choosePreset(order[19])
+            await wait(0.2)
             await press(126)
             expect("up moves back", m.settings.presetID == order[18])
             let here = m.focus
@@ -377,7 +387,12 @@ enum SelfCheck {
             func mouse(_ type: NSEvent.EventType, _ x: CGFloat) {
                 let c = m.canvas, r = c.imageRect, k = window.backingScaleFactor
                 let p = c.convert(NSPoint(x: (r.minX + r.width * x) / k, y: r.midY / k), to: nil)
-                NSApp.postEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+                let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                switch type {
+                case .leftMouseDown: c.mouseDown(with: e)
+                case .leftMouseDragged: c.mouseDragged(with: e)
+                default: c.mouseUp(with: e)
+                }
             }
             window.makeFirstResponder(nil)
             key(.keyDown)

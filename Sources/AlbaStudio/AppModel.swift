@@ -370,7 +370,7 @@ final class AppModel {
         }
     }
 
-    func request(_ settings: EditSettings, _ analysis: PhotoAnalysis?) -> RenderRequest {
+    func request(_ settings: EditSettings, _ analysis: PhotoAnalysis?, _ info: PhotoInfo?) -> RenderRequest {
         let preset = presets.first { $0.id == settings.presetID }
         let template = settings.frame.kind == .png ? frames.first { $0.id == settings.frame.templateID } : nil
         var overlay: CIImage?
@@ -379,7 +379,7 @@ final class AppModel {
             frameImages[template.id] = overlay
         }
         return RenderRequest(settings: settings, analysis: analysis ?? PhotoAnalysis(), preset: preset, lut: presetStore.lut(for: preset),
-                             template: template, frameImage: overlay)
+                             template: template, frameImage: overlay, info: info)
     }
 
     private func decoded(_ url: URL) -> CIImage? {
@@ -401,7 +401,7 @@ final class AppModel {
     private func resized() { if photo != nil, drawnSize != previewSize { draw(fast: false) } }
 
     private func frame(_ p: Photo, fast: Bool) -> LiveFrame {
-        LiveFrame(photo: p.id, url: p.url, request: request(pending[p.id] ?? p.settings, p.analysis), baseSize: previewSize,
+        LiveFrame(photo: p.id, url: p.url, request: request(pending[p.id] ?? p.settings, p.analysis, p.info), baseSize: previewSize,
                   original: showOriginal || holdOriginal, compare: compare, split: canvas.split, clipping: showClipping, fast: fast, actualSize: actualSize, zoom: zoomScale, center: viewCenter)
     }
 
@@ -457,7 +457,7 @@ final class AppModel {
             if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
             guard !Task.isCancelled, let i = index(id) else { return }
             let p = session.photos[i]
-            pipeline.thumbnail(p.url, request(p.settings, p.analysis)) { [weak self] image in
+            pipeline.thumbnail(p.url, request(p.settings, p.analysis, p.info)) { [weak self] image in
                 if let image { self?.thumbnails[id] = image } else { self?.broken.insert(id) }
             }
         }
@@ -647,7 +647,7 @@ final class AppModel {
 
     private var fullCanvas: CGSize? {
         guard let p = photo, p.info.width > 0, p.info.height > 0 else { return nil }
-        let r = request(live.settings, p.analysis)
+        let r = request(live.settings, p.analysis, p.info)
         return pipeline.renderer.placement(r.geometry(for: CGSize(width: p.info.width, height: p.info.height)).size, r).canvas
     }
 
@@ -776,7 +776,7 @@ final class AppModel {
 
     func dragCrop(_ move: CGSize, _ shownWidth: CGFloat, _ start: inout CGPoint?) {
         guard let p = photo, p.info.width > 0, shownWidth > 1 else { return }
-        let r = request(settings, p.analysis)
+        let r = request(settings, p.analysis, p.info)
         let g = r.geometry(for: CGSize(width: p.info.width, height: p.info.height))
         let k = pipeline.renderer.placement(g.size, r).canvas.width / shownWidth
         let from = start ?? CGPoint(x: settings.crop.offsetX, y: settings.crop.offsetY)
@@ -983,7 +983,7 @@ final class AppModel {
         flush()
         let photos = session.photos.filter { ids.contains($0.id) }
         guard !photos.isEmpty, !export.running else { return }
-        let jobs = photos.enumerated().map { ($0.offset + 1, $0.element, request($0.element.settings, $0.element.analysis)) }
+        let jobs = photos.enumerated().map { ($0.offset + 1, $0.element, request($0.element.settings, $0.element.analysis, $0.element.info)) }
         let options = exportOptions, renderer = pipeline.renderer, name = session.name
         exportCancelled = false
         export = ExportProgress(total: jobs.count, running: true, folder: folder)
