@@ -1,0 +1,426 @@
+import AlbaCore
+import AppKit
+import CoreImage
+import Metal
+import QuartzCore
+
+struct LiveFrame {
+    var photo: UUID
+    var url: URL
+    var request: RenderRequest
+    var baseSize: CGFloat
+    var original = false
+    var clipping = false
+    var fast = false
+    var actualSize = false
+    var center = CGPoint(x: 0.5, y: 0.5)
+    var born = CACurrentMediaTime()
+}
+
+struct LiveReport {
+    var photo: UUID
+    var failed = false
+    var histogram: Histogram?
+    var imageRect = CGRect.zero
+    var contentSize = CGSize.zero
+    var sharp = true
+}
+
+enum LiveChannel: Int, CaseIterable { case main, output }
+
+final class LiveEngine {
+    let renderer: Renderer
+    private let device: MTLDevice
+    private let commands: MTLCommandQueue
+    private let context: CIContext
+    private let queue = DispatchQueue(label: "live.render", qos: .userInteractive)
+    private let regionQueue = DispatchQueue(label: "live.region", qos: .userInitiated)
+    private let lock = NSLock()
+    private var layers: [LiveChannel: CAMetalLayer] = [:]
+    private var insets: [LiveChannel: CGFloat] = [:]
+    private var pending: [LiveChannel: LiveFrame] = [:]
+    private var mirrored = false
+    private var last: [LiveChannel: LiveFrame] = [:]
+    private var running = false
+    private var bases: [(key: String, image: CIImage)] = []
+    private var region: (url: URL, rect: CGRect, image: CIImage)?
+    private var regionBusy = false
+    private var full: (url: URL, image: CIImage)?
+    private var histogramTime = Date.distantPast
+    private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    var onReport: ((LiveChannel, LiveReport) -> Void)?
+
+    init(renderer: Renderer) {
+        self.renderer = renderer
+        device = MTLCreateSystemDefaultDevice()!
+        commands = device.makeCommandQueue()!
+        context = CIContext(mtlCommandQueue: commands, options: [
+            .workingColorSpace: ImageLoader.linearSpace, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
+    }
+
+    func configure(_ layer: CAMetalLayer) {
+        layer.device = device
+        layer.pixelFormat = .bgra8Unorm
+        layer.framebufferOnly = false
+        layer.colorspace = sRGB
+        layer.isOpaque = false
+        layer.contentsGravity = .resizeAspect
+        layer.allowsNextDrawableTimeout = true
+        layer.maximumDrawableCount = 2
+    }
+
+    func attach(_ layer: CAMetalLayer?, to channel: LiveChannel, inset: CGFloat = 0) {
+        lock.lock()
+        layers[channel] = layer
+        insets[channel] = inset
+        if layer == nil { last[channel] = nil; pending[channel] = nil }
+        lock.unlock()
+    }
+
+    func submit(_ frame: LiveFrame, to channel: LiveChannel, mirror: Bool = false) {
+        lock.lock()
+        pending[channel] = frame
+        if channel == .main { mirrored = mirror }
+        let start = !running
+        running = true
+        lock.unlock()
+        if start { queue.async { [self] in drain() } }
+    }
+
+    func redraw(_ channel: LiveChannel) {
+        lock.lock()
+        let frame = pending[channel] ?? last[channel]
+        let mirror = mirrored
+        lock.unlock()
+        if let frame { submit(frame, to: channel, mirror: mirror) }
+    }
+
+    private func drain() {
+        var more = true
+        while more { autoreleasepool { more = step() } }
+    }
+
+    private func step() -> Bool {
+        lock.lock()
+        guard let channel = LiveChannel.allCases.first(where: { pending[$0] != nil }) else {
+            running = false
+            lock.unlock()
+            return false
+        }
+        let layer = layers[channel]
+        lock.unlock()
+        let ready = layer.flatMap(drawable)
+        lock.lock()
+        guard let frame = pending.removeValue(forKey: channel) else {
+            lock.unlock()
+            return true
+        }
+        var targets = [channel]
+        if channel == .main && mirrored { targets.append(.output) }
+        for t in targets { last[t] = frame }
+        lock.unlock()
+        draw(frame, channel, targets, ready)
+        return true
+    }
+
+    private func drawable(_ layer: CAMetalLayer) -> CAMetalDrawable? {
+        layer.drawableSize.width > 1 && layer.drawableSize.height > 1 ? layer.nextDrawable() : nil
+    }
+
+    private func draw(_ frame: LiveFrame, _ channel: LiveChannel, _ targets: [LiveChannel], _ ready: CAMetalDrawable?) {
+        guard let base = try? base(frame) else {
+            onReport?(channel, LiveReport(photo: frame.photo, failed: true))
+            return
+        }
+        let developed = renderer.develop(base, frame.request, fast: frame.fast)
+        for target in targets {
+            lock.lock()
+            let layer = layers[target], inset = insets[target] ?? 0
+            lock.unlock()
+            guard let drawable = target == channel ? ready : layer.flatMap(drawable) else { continue }
+            let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
+            var report = LiveReport(photo: frame.photo)
+            let image = compose(frame, base, developed, size, inset, target, &report)
+            let whole = CGRect(origin: .zero, size: size)
+            let destination = CIRenderDestination(mtlTexture: drawable.texture, commandBuffer: nil)
+            destination.colorSpace = sRGB
+            destination.isFlipped = true
+            destination.alphaMode = .premultiplied
+            let task = try? context.startTask(toRender: image.composited(over: CIImage(color: .clear)).cropped(to: whole), from: whole, to: destination, at: .zero)
+            _ = try? task?.waitUntilCompleted()
+            #if DEBUG
+            if capturing { captured[target] = read(drawable.texture) }
+            if target == .main {
+                drawable.addPresentedHandler { [weak self] d in
+                    guard let self, d.presentedTime > 0 else { return }
+                    lock.lock()
+                    displayed += 1
+                    times.append((frame.born, d.presentedTime))
+                    lock.unlock()
+                }
+            }
+            #endif
+            drawable.present()
+            if target == .main && (!frame.fast || Date().timeIntervalSince(histogramTime) > 0.12) {
+                report.histogram = renderer.histogram(frame.original ? base : developed)
+                histogramTime = Date()
+            }
+            onReport?(target, report)
+        }
+    }
+
+    #if DEBUG
+    var capturing = false
+    private var displayed = 0
+    private var times: [(born: Double, shown: Double)] = []
+    func takeTimes() -> [(born: Double, shown: Double)] { lock.lock(); defer { times = []; lock.unlock() }; return times }
+    var displayedCount: Int { lock.lock(); defer { lock.unlock() }; return displayed }
+    private(set) var captured: [LiveChannel: CGImage] = [:]
+
+    func sync() { queue.sync {} }
+
+    private func read(_ t: MTLTexture) -> CGImage? {
+        let row = (t.width * 4 + 255) / 256 * 256
+        guard let buffer = device.makeBuffer(length: row * t.height, options: .storageModeShared),
+              let c = commands.makeCommandBuffer(), let blit = c.makeBlitCommandEncoder() else { return nil }
+        blit.copy(from: t, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: t.width, height: t.height, depth: 1),
+                  to: buffer, destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * t.height)
+        blit.endEncoding()
+        c.commit()
+        c.waitUntilCompleted()
+        let data = Data(bytes: buffer.contents(), count: row * t.height)
+        return CGDataProvider(data: data as CFData).flatMap {
+            CGImage(width: t.width, height: t.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: sRGB,
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                    provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        }
+    }
+    #endif
+
+    private func compose(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ inset: CGFloat, _ target: LiveChannel, _ report: inout LiveReport) -> CIImage {
+        if frame.actualSize && target == .main { return zoomed(frame, base, developed, size, &report) }
+        let image = finish(frame, base, developed, target)
+        let k = max(min((size.width - inset * 2) / image.extent.width, (size.height - inset * 2) / image.extent.height), 0.01)
+        let w = image.extent.width * k, h = image.extent.height * k
+        let x = ((size.width - w) / 2).rounded(), y = ((size.height - h) / 2).rounded()
+        report.imageRect = CGRect(x: x, y: y, width: w, height: h)
+        report.contentSize = image.extent.size
+        let t = CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: x, y: y))
+        return image.transformed(by: t, highQualityDownsample: true)
+    }
+
+    private func finish(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ target: LiveChannel) -> CIImage {
+        if target == .main && frame.original { return base }
+        let marked = target == .main && frame.clipping ? renderer.clipping(developed) : developed
+        return renderer.framed(marked, frame.request)
+    }
+
+    private func zoomed(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ report: inout LiveReport) -> CIImage {
+        guard let source = fullImage(frame.url) else { return finish(frame, base, developed, .main) }
+        let fullSize = source.extent.size
+        let g = frame.request.geometry(for: fullSize)
+        let picture = frame.original ? fullSize : CGSize(width: g.size.width.rounded(.down), height: g.size.height.rounded(.down))
+        let place = frame.original ? (canvas: fullSize, origin: CGPoint.zero) : renderer.placement(picture, frame.request)
+        func start(_ content: CGFloat, _ view: CGFloat, _ c: CGFloat) -> CGFloat {
+            content <= view ? ((content - view) / 2).rounded() : min(max(content * c - view / 2, 0), content - view).rounded()
+        }
+        let view = CGRect(x: start(place.canvas.width, size.width, frame.center.x), y: start(place.canvas.height, size.height, frame.center.y), width: size.width, height: size.height)
+        report.contentSize = place.canvas
+        report.imageRect = CGRect(x: -view.minX, y: -view.minY, width: place.canvas.width, height: place.canvas.height)
+        let seen = view.offsetBy(dx: -place.origin.x, dy: -place.origin.y).intersection(CGRect(origin: .zero, size: picture))
+        let bounds = CGRect(origin: .zero, size: fullSize)
+        let moved = CGAffineTransform(translationX: -view.minX, y: -view.minY)
+        if !seen.isNull {
+            let need = (frame.original ? seen : seen.applying(g.transform.inverted())).insetBy(dx: -max(fullSize.width, fullSize.height) * 0.012, dy: -max(fullSize.width, fullSize.height) * 0.012).intersection(bounds)
+            lock.lock()
+            let ready = region.flatMap { $0.url == frame.url && $0.rect.contains(need) ? $0.image : nil }
+            lock.unlock()
+            if let ready {
+                let sharp = frame.original ? ready : renderer.develop(ready, frame.request, size: fullSize, fast: frame.fast)
+                return finish(frame, ready, sharp, .main).transformed(by: moved)
+            }
+            loadRegion(source, frame.url, need.insetBy(dx: -size.width * 0.35, dy: -size.height * 0.35).intersection(bounds).integral)
+        }
+        report.sharp = false
+        let soft = finish(frame, base, developed, .main)
+        return soft.transformed(by: CGAffineTransform(scaleX: place.canvas.width / soft.extent.width, y: place.canvas.height / soft.extent.height).concatenating(moved))
+    }
+
+    private func loadRegion(_ source: CIImage, _ url: URL, _ rect: CGRect) {
+        lock.lock()
+        let busy = regionBusy
+        regionBusy = true
+        lock.unlock()
+        if busy { return }
+        regionQueue.async { [self] in
+            let image = autoreleasepool { texture(source, rect) }
+            lock.lock()
+            if let image { region = (url, rect, image) }
+            regionBusy = false
+            lock.unlock()
+            if image != nil { redraw(.main) }
+        }
+    }
+
+    private func fullImage(_ url: URL) -> CIImage? {
+        if let full, full.url == url { return full.image }
+        guard let image = try? ImageLoader.load(url) else { return nil }
+        full = (url, image)
+        return image
+    }
+
+    private func texture(_ image: CIImage, _ rect: CGRect) -> CIImage? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(rect.width), height: Int(rect.height), mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        d.storageMode = .private
+        guard rect.width >= 1, rect.height >= 1, let t = device.makeTexture(descriptor: d) else { return nil }
+        let destination = CIRenderDestination(mtlTexture: t, commandBuffer: nil)
+        destination.colorSpace = ImageLoader.linearSpace
+        guard let task = try? context.startTask(toRender: image.clampedToExtent(), from: rect, to: destination, at: .zero), (try? task.waitUntilCompleted()) != nil else { return nil }
+        return CIImage(mtlTexture: t, options: [.colorSpace: ImageLoader.linearSpace])?
+            .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
+    }
+
+    private func base(_ frame: LiveFrame) throws -> CIImage {
+        let key = "\(frame.url.path)|\(frame.baseSize)"
+        if let i = bases.firstIndex(where: { $0.key == key }) {
+            let hit = bases.remove(at: i)
+            bases.append(hit)
+            return hit.image
+        }
+        let loaded = try ImageLoader.load(frame.url, maxPixel: frame.baseSize)
+        guard let image = texture(loaded, loaded.extent.integral) else { throw ImageLoader.LoadError.unreadable }
+        bases.append((key, image))
+        if bases.count > (frame.baseSize > 3000 ? 4 : 8) { bases.removeFirst() }
+        return image
+    }
+}
+
+final class PhotoCanvas: NSView {
+    private let engine: LiveEngine
+    private let channel: LiveChannel
+    private let inset: CGFloat
+    private let grid = CAShapeLayer()
+    private var metal: CAMetalLayer { layer as! CAMetalLayer }
+    private(set) var imageRect = CGRect.zero
+    private(set) var contentSize = CGSize.zero
+    private var center = CGPoint(x: 0.5, y: 0.5)
+    private var dragStart: NSPoint?
+    var showGrid = false { didSet { updateGrid() } }
+    var panning = false { didSet { if !panning { center = CGPoint(x: 0.5, y: 0.5) } } }
+    var onPan: ((CGPoint) -> Void)?
+    var onDrag: ((CGSize, Bool) -> Void)?
+
+    init(engine: LiveEngine, channel: LiveChannel, inset: CGFloat) {
+        self.engine = engine
+        self.channel = channel
+        self.inset = inset
+        super.init(frame: .zero)
+        wantsLayer = true
+        grid.fillColor = nil
+        grid.strokeColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        grid.lineWidth = 0.7
+        grid.shadowOpacity = 0.6
+        grid.shadowRadius = 0.5
+        grid.shadowOffset = .zero
+        layer?.addSublayer(grid)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func makeBackingLayer() -> CALayer {
+        let l = CAMetalLayer()
+        engine.configure(l)
+        return l
+    }
+
+    var pixelSize: CGFloat { max(metal.drawableSize.width, metal.drawableSize.height) }
+    private var scale: CGFloat { window?.backingScaleFactor ?? 1 }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        engine.attach(window == nil ? nil : metal, to: channel, inset: inset * scale)
+        resize()
+        if window != nil { onAttach?() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if window != nil { engine.attach(metal, to: channel, inset: inset * scale) }
+        resize()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        resize()
+    }
+
+    private func resize() {
+        guard window != nil else { return }
+        let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        guard size.width > 1, size.height > 1, size != metal.drawableSize || metal.contentsScale != scale else { return }
+        metal.contentsScale = scale
+        metal.drawableSize = size
+        onResize?()
+        engine.redraw(channel)
+    }
+
+    var onResize: (() -> Void)?
+    var onAttach: (() -> Void)?
+
+    func apply(_ r: LiveReport) {
+        contentSize = r.contentSize
+        guard r.imageRect != imageRect else { return }
+        imageRect = r.imageRect
+        updateGrid()
+    }
+
+    private func updateGrid() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        grid.isHidden = !showGrid || panning
+        guard !grid.isHidden else { return }
+        let r = CGRect(x: imageRect.minX / scale, y: imageRect.minY / scale, width: imageRect.width / scale, height: imageRect.height / scale)
+        let p = CGMutablePath()
+        for i in 1..<3 {
+            let x = r.minX + r.width * CGFloat(i) / 3, y = r.minY + r.height * CGFloat(i) / 3
+            p.move(to: CGPoint(x: x, y: r.minY)); p.addLine(to: CGPoint(x: x, y: r.maxY))
+            p.move(to: CGPoint(x: r.minX, y: y)); p.addLine(to: CGPoint(x: r.maxX, y: y))
+        }
+        grid.contentsScale = scale
+        grid.path = p
+    }
+
+    private func pan(_ dx: CGFloat, _ dy: CGFloat) {
+        guard contentSize.width > 0, contentSize.height > 0 else { return }
+        func move(_ c: CGFloat, _ d: CGFloat, _ content: CGFloat, _ view: CGFloat) -> CGFloat {
+            guard content > view else { return 0.5 }
+            let edge = view / 2 / content
+            return min(max(c - d * scale / content, edge), 1 - edge)
+        }
+        center = CGPoint(x: move(center.x, dx, contentSize.width, metal.drawableSize.width), y: move(center.y, dy, contentSize.height, metal.drawableSize.height))
+        onPan?(center)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard panning else { return super.scrollWheel(with: event) }
+        let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
+        pan(event.scrollingDeltaX * k, -event.scrollingDeltaY * k)
+    }
+
+    override func mouseDown(with event: NSEvent) { dragStart = event.locationInWindow }
+
+    override func mouseDragged(with event: NSEvent) {
+        if panning { return pan(event.deltaX, -event.deltaY) }
+        guard let s = dragStart else { return }
+        onDrag?(CGSize(width: event.locationInWindow.x - s.x, height: event.locationInWindow.y - s.y), false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+        if !panning { onDrag?(.zero, true) }
+    }
+
+    var shownWidth: CGFloat { imageRect.width / scale }
+}

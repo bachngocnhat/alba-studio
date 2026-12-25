@@ -35,7 +35,7 @@ struct ToolPanel: View {
     private var content: some View {
         VStack(spacing: 0) {
             if model.tool != .camera {
-                HistogramView(histogram: model.histogram).frame(height: 84).padding(12)
+                LiveHistogram().frame(height: 84).padding(12)
             }
             if ![.camera, .info].contains(model.tool) { TargetBar().padding(.horizontal, 12).padding(.top, 0).padding(.bottom, 10); Divider() }
             ScrollView {
@@ -91,6 +91,11 @@ struct EditActions: View {
     }
 }
 
+struct LiveHistogram: View {
+    @Environment(AppModel.self) private var model
+    var body: some View { HistogramView(histogram: model.histogram) }
+}
+
 struct HistogramView: View {
     let histogram: Histogram
     var body: some View {
@@ -136,11 +141,32 @@ struct Group2<Content: View>: View {
 }
 
 struct SliderRow: View {
+    @Environment(AppModel.self) private var model
     let title: String
-    @Binding var value: Double
+    let path: WritableKeyPath<EditSettings, Double>
     var range: ClosedRange<Double> = -100...100
     var reset = 0.0
     var format = "%+.0f"
+    var body: some View {
+        SliderFace(title: title, value: model.live.settings[keyPath: path], range: range, reset: reset, format: format) { v in
+            model.edit(title) { $0[keyPath: path] = v }
+        }
+        .equatable()
+    }
+}
+
+struct SliderFace: View, Equatable {
+    let title: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let reset: Double
+    let format: String
+    let set: (Double) -> Void
+
+    nonisolated static func == (a: SliderFace, b: SliderFace) -> Bool {
+        a.title == b.title && a.value == b.value && a.range == b.range
+    }
+
     var body: some View {
         VStack(spacing: 2) {
             HStack {
@@ -150,15 +176,15 @@ struct SliderRow: View {
                     .foregroundStyle(value == reset ? .secondary : .primary)
             }
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { value = reset }
+            .onTapGesture(count: 2) { set(reset) }
             .help("Bấm đúp để đặt lại")
-            Slider(value: $value, in: range).controlSize(.small).accessibilityLabel(title)
+            Slider(value: Binding(get: { value }, set: set), in: range).controlSize(.small).accessibilityLabel(title)
         }
         .font(.callout)
     }
 }
 
-struct LightPanel: View {
+struct AutoRow: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -168,19 +194,25 @@ struct LightPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.usesDefaults { Text("Mỗi ảnh mới được tính riêng.").font(.caption).foregroundStyle(.secondary) }
         }
+    }
+}
+
+struct LightPanel: View {
+    var body: some View {
+        AutoRow()
         Group2(title: "Ánh sáng") {
-            SliderRow(title: "Độ sáng", value: model.binding(\.manual.exposure), range: -4...4, format: "%+.2f")
-            SliderRow(title: "Tương phản", value: model.binding(\.manual.contrast))
-            SliderRow(title: "Vùng sáng", value: model.binding(\.manual.highlights))
-            SliderRow(title: "Vùng tối", value: model.binding(\.manual.shadows))
-            SliderRow(title: "Điểm trắng", value: model.binding(\.manual.whites))
-            SliderRow(title: "Điểm đen", value: model.binding(\.manual.blacks))
+            SliderRow(title: "Độ sáng", path: \.manual.exposure, range: -4...4, format: "%+.2f")
+            SliderRow(title: "Tương phản", path: \.manual.contrast)
+            SliderRow(title: "Vùng sáng", path: \.manual.highlights)
+            SliderRow(title: "Vùng tối", path: \.manual.shadows)
+            SliderRow(title: "Điểm trắng", path: \.manual.whites)
+            SliderRow(title: "Điểm đen", path: \.manual.blacks)
         }
         Group2(title: "Màu") {
-            SliderRow(title: "Lạnh – ấm", value: model.binding(\.manual.temperature))
-            SliderRow(title: "Xanh lá – hồng", value: model.binding(\.manual.tint))
-            SliderRow(title: "Rực màu nhạt", value: model.binding(\.manual.vibrance))
-            SliderRow(title: "Bão hòa", value: model.binding(\.manual.saturation))
+            SliderRow(title: "Lạnh – ấm", path: \.manual.temperature)
+            SliderRow(title: "Xanh lá – hồng", path: \.manual.tint)
+            SliderRow(title: "Rực màu nhạt", path: \.manual.vibrance)
+            SliderRow(title: "Bão hòa", path: \.manual.saturation)
         }
     }
 }
@@ -198,7 +230,7 @@ struct PresetPanel: View {
         }
         if model.settings.presetID != nil {
             VStack(alignment: .leading, spacing: 10) {
-                SliderRow(title: "Độ mạnh", value: model.binding(\.presetAmount), range: 0...1.5, reset: 1, format: "%.2f")
+                SliderRow(title: "Độ mạnh", path: \.presetAmount, range: 0...1.5, reset: 1, format: "%.2f")
                 Picker("Khi trùng với Auto", selection: model.binding(\.presetReplacesAuto)) {
                     Text("Cộng thêm").tag(false)
                     Text("Preset thay Auto").tag(true)
@@ -257,21 +289,20 @@ struct PresetPanel: View {
 }
 
 struct EffectsPanel: View {
-    @Environment(AppModel.self) private var model
     var body: some View {
         Group2(title: "Hạt phim") {
-            SliderRow(title: "Lượng hạt", value: model.binding(\.manual.grain), range: 0...100, format: "%.0f")
-            SliderRow(title: "Cỡ hạt", value: model.binding(\.manual.grainSize), range: 5...100, reset: 25, format: "%.0f")
+            SliderRow(title: "Lượng hạt", path: \.manual.grain, range: 0...100, format: "%.0f")
+            SliderRow(title: "Cỡ hạt", path: \.manual.grainSize, range: 5...100, reset: 25, format: "%.0f")
         }
         Group2(title: "Mờ và nét") {
-            SliderRow(title: "Làm mờ", value: model.binding(\.blur), range: 0...100, format: "%.0f")
-            SliderRow(title: "Làm nét", value: model.binding(\.manual.sharpness), range: 0...100, format: "%.0f")
-            SliderRow(title: "Kết cấu", value: model.binding(\.manual.texture))
-            SliderRow(title: "Độ trong", value: model.binding(\.manual.clarity))
+            SliderRow(title: "Làm mờ", path: \.blur, range: 0...100, format: "%.0f")
+            SliderRow(title: "Làm nét", path: \.manual.sharpness, range: 0...100, format: "%.0f")
+            SliderRow(title: "Kết cấu", path: \.manual.texture)
+            SliderRow(title: "Độ trong", path: \.manual.clarity)
         }
         Group2(title: "Không khí") {
-            SliderRow(title: "Khử sương", value: model.binding(\.manual.dehaze))
-            SliderRow(title: "Tối góc", value: model.binding(\.manual.vignette))
+            SliderRow(title: "Khử sương", path: \.manual.dehaze)
+            SliderRow(title: "Tối góc", path: \.manual.vignette)
         }
     }
 }
@@ -287,7 +318,7 @@ struct CropPanel: View {
                 Text("Tự động").tag(LevelMode.auto)
                 Text("Tự xoay").tag(LevelMode.manual)
             }.pickerStyle(.segmented).labelsHidden()
-            if s.levelMode == .manual { SliderRow(title: "Góc xoay", value: model.binding(\.manualAngle), range: -15...15, format: "%+.1f°") }
+            if s.levelMode == .manual { SliderRow(title: "Góc xoay", path: \.manualAngle, range: -15...15, format: "%+.1f°") }
             if s.levelMode == .auto && !model.usesDefaults { levelNote }
         }
         Group2(title: "Tỉ lệ") {
@@ -311,7 +342,7 @@ struct CropPanel: View {
                     TextField("Cao", value: model.binding(\.crop.ratioHeight), format: .number)
                 }.font(.callout).textFieldStyle(.roundedBorder)
             }
-            SliderRow(title: "Phóng khung cắt", value: model.binding(\.crop.zoom), range: 1...4, reset: 1, format: "%.2f×")
+            SliderRow(title: "Phóng khung cắt", path: \.crop.zoom, range: 1...4, reset: 1, format: "%.2f×")
             Text("Kéo trên ảnh để đổi vị trí cắt.").font(.caption).foregroundStyle(.secondary)
             if s.crop.offsetX != 0 || s.crop.offsetY != 0 {
                 Button("Đưa về giữa") { model.edit("center") { $0.crop.offsetX = 0; $0.crop.offsetY = 0 } }.controlSize(.small)
@@ -348,7 +379,7 @@ struct FramePanel: View {
             }.pickerStyle(.segmented).labelsHidden()
         }
         if s.frame.kind == .border || s.frame.kind == .polaroid {
-            SliderRow(title: "Độ dày", value: model.binding(\.frame.width), range: 1...15, reset: 4, format: "%.1f%%")
+            SliderRow(title: "Độ dày", path: \.frame.width, range: 1...15, reset: 4, format: "%.1f%%")
             ColorPicker("Màu viền", selection: color, supportsOpacity: false)
         }
         if s.frame.kind == .png {

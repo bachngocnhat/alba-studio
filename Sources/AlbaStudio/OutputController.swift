@@ -18,7 +18,8 @@ struct DisplayInfo: Identifiable, Equatable {
 final class OutputController {
     private(set) var displays: [DisplayInfo] = []
     private(set) var activeID: String?
-    private(set) var image: CGImage?
+    @ObservationIgnored private(set) var shown: UUID?
+    @ObservationIgnored private(set) var drawn = 0
     var mode: OutputMode = .selected { didSet { if mode != .hold { model?.refresh() } } }
     var isOn: Bool { window != nil }
 
@@ -90,8 +91,10 @@ final class OutputController {
 
     private func close() {
         window?.orderOut(nil)
+        window?.contentView = nil
         window = nil
         activeID = nil
+        shown = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
     }
@@ -104,7 +107,7 @@ final class OutputController {
         w.backgroundColor = .black
         w.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        w.contentView = NSHostingView(rootView: OutputView(output: self))
+        w.contentView = model.map { PhotoCanvas(engine: $0.engine, channel: .output, inset: 0) }
         w.setFrame(screen.frame, display: true)
         w.orderFrontRegardless()
         window = w
@@ -113,24 +116,17 @@ final class OutputController {
         model?.refresh()
     }
 
-    func offer(_ new: CGImage, photo: UUID, latest: UUID?) {
+    func follows(_ photo: UUID, latest: UUID?) -> Bool {
+        guard isOn else { return false }
         switch mode {
-        case .selected: image = new
-        case .latest: if photo == latest { image = new }
-        case .hold: if image == nil { image = new }
+        case .selected: return true
+        case .latest: return photo == latest
+        case .hold: return shown == nil
         }
     }
-}
 
-struct OutputView: View {
-    let output: OutputController
-    var body: some View {
-        ZStack {
-            Color.black
-            if let i = output.image {
-                Image(decorative: i, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-            }
-        }
-        .ignoresSafeArea()
+    func drew(_ photo: UUID) {
+        shown = photo
+        drawn += 1
     }
 }

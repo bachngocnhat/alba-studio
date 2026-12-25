@@ -48,7 +48,7 @@ public enum Analyzer {
         let spread = gamma(pct(0.9) * k) - p10
         a.exposure = (ev * 100).rounded() / 100
         if p99 > 0.92 { a.highlights = -min((p99 - 0.92) / 0.35, 1) * 80 }
-        if p10 < 0.22 { a.shadows = (0.22 - p10) / 0.22 * 45 }
+        if p10 < 0.22 { a.shadows = (0.22 - p10) / 0.22 * 75 }
         if p995 < 0.94 { a.whites = min((0.94 - p995) / 0.25, 1) * 35 }
         if p1 > 0.05 { a.blacks = -min((p1 - 0.05) / 0.12, 1) * 40 }
         if spread < 0.45 { a.contrast = (0.45 - spread) / 0.45 * 30 }

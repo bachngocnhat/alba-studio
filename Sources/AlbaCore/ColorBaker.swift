@@ -2,6 +2,7 @@ import Foundation
 
 public enum ColorBaker {
     public static let dimension = 64
+    public static let fastDimension = 32
     public static let headroom: Float = 4
 
     static func toLinear(_ v: Float) -> Float {
@@ -199,7 +200,13 @@ public enum ColorBaker {
         let y = luma(c)
         if y > 1e-6 && (p.highlights != 0 || p.shadows != 0) {
             let l = toGamma(y)
-            c *= toLinear(toneLuma(l, p)) / y
+            let ratio = c * (toLinear(toneLuma(l, p)) / y)
+            if p.highlights < 0 && l > 0.7 {
+                let t = min((l - 0.7) / 0.6, 1)
+                let w = t * t * (3 - 2 * t)
+                let each = SIMD3(toLinear(toneLuma(toGamma(c.x), p)), toLinear(toneLuma(toGamma(c.y), p)), toLinear(toneLuma(toGamma(c.z), p)))
+                c = ratio + (each - ratio) * w
+            } else { c = ratio }
         }
         var v = SIMD3(toneChannel(toGamma(c.x), p), toneChannel(toGamma(c.y), p), toneChannel(toGamma(c.z), p))
         if let t = p.master { v = SIMD3(lookup(t, v.x), lookup(t, v.y), lookup(t, v.z)) }
@@ -262,8 +269,7 @@ public enum ColorBaker {
         develop(linear, Params(a, lut, lutAmount))
     }
 
-    public static func bake(_ a: Adjustments, lut: CubeLUT? = nil, lutAmount: Double = 1) -> Data {
-        let n = dimension
+    public static func bake(_ a: Adjustments, lut: CubeLUT? = nil, lutAmount: Double = 1, dimension n: Int = dimension) -> Data {
         let p = Params(a, lut, lutAmount)
         let axis = (0..<n).map { toLinear(Float($0) / Float(n - 1)) * headroom }
         var data = Data(count: n * n * n * 16)

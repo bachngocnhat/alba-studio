@@ -55,21 +55,33 @@ struct ExportProgress {
 
 @MainActor
 @Observable
+final class LiveEdit {
+    var settings = EditSettings()
+}
+
+@MainActor
+@Observable
 final class AppModel {
     var session: Session
     var selection: Set<UUID> = []
     var focus: UUID?
-    var editingDefaults = false
+    var editingDefaults = false { didSet { flush(); syncLive() } }
     var tool: Tool = .camera
     var grid = false
     var showOriginal = false { didSet { refresh() } }
     var showClipping = false { didSet { refresh() } }
-    var actualSize = false { didSet { loadFull() } }
+    var actualSize = false {
+        didSet {
+            viewCenter = CGPoint(x: 0.5, y: 0.5)
+            canvas.panning = actualSize
+            refresh()
+        }
+    }
     var followNew = true
-    var preview: CGImage?
-    var fullImage: CGImage?
+    var hasFrame = false
+    var sharpening = false
     var histogram = Histogram()
-    var rendering = false
+    var savedSessions: [URL] = []
     var thumbnails: [UUID: CGImage] = [:]
     var broken: Set<UUID> = []
     var toast: String?
@@ -88,14 +100,22 @@ final class AppModel {
 
     let camera = CameraService()
     let output = OutputController()
-    @ObservationIgnored let pipeline = RenderPipeline()
+    let live = LiveEdit()
+    @ObservationIgnored let pipeline: RenderPipeline
+    @ObservationIgnored let engine: LiveEngine
+    @ObservationIgnored let canvas: PhotoCanvas
+    @ObservationIgnored private(set) var frameCount = 0
+    @ObservationIgnored private var viewCenter = CGPoint(x: 0.5, y: 0.5)
+    @ObservationIgnored private var pending: [UUID: EditSettings] = [:]
+    @ObservationIgnored private var pendingDefaults: EditSettings?
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
+    @ObservationIgnored private let saveQueue = DispatchQueue(label: "session.save", qos: .utility)
     @ObservationIgnored let presetStore: PresetStore
     @ObservationIgnored let frameStore: FrameStore
     @ObservationIgnored let library: URL
     @ObservationIgnored private var frameImages: [String: CIImage] = [:]
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
-    @ObservationIgnored private var fullTask: Task<Void, Never>?
     @ObservationIgnored private var thumbTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var exportCancelled = false
@@ -105,6 +125,11 @@ final class AppModel {
     @ObservationIgnored private var anchor: UUID?
 
     init() {
+        let pipeline = RenderPipeline()
+        let engine = LiveEngine(renderer: pipeline.renderer)
+        self.pipeline = pipeline
+        self.engine = engine
+        canvas = PhotoCanvas(engine: engine, channel: .main, inset: 16)
         let fm = FileManager.default
         let root = ProcessInfo.processInfo.environment["ALBA_HOME"].map { URL(fileURLWithPath: $0) }
         let support = (root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]).appendingPathComponent("Alba Studio")
@@ -153,6 +178,16 @@ final class AppModel {
         camera.onError = { [weak self] in self?.say($0) }
         camera.start()
         output.start(model: self)
+        engine.onReport = { [weak self] channel, report in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(report, channel) } }
+        }
+        canvas.onPan = { [weak self] in
+            self?.viewCenter = $0
+            self?.draw(fast: true)
+        }
+        canvas.onResize = { [weak self] in self?.resized() }
+        canvas.onAttach = { [weak self] in self?.draw(fast: false) }
+        reloadSavedSessions()
         session.photos.forEach { refreshThumbnail($0.id) }
         session.photos.filter { $0.analysis == nil }.forEach { inspect($0.id) }
         refresh()
@@ -162,7 +197,43 @@ final class AppModel {
     func index(_ id: UUID) -> Int? { session.photos.firstIndex { $0.id == id } }
     var targets: [UUID] { selection.isEmpty ? (focus.map { [$0] } ?? []) : session.photos.map(\.id).filter(selection.contains) }
     var usesDefaults: Bool { editingDefaults || photo == nil }
-    var settings: EditSettings { usesDefaults ? session.defaults : photo!.settings }
+    var settings: EditSettings { live.settings }
+
+    private func syncLive() {
+        let current = usesDefaults ? session.defaults : photo!.settings
+        if live.settings != current { live.settings = current }
+    }
+
+    private func flush() {
+        if !pending.isEmpty {
+            let changes = pending
+            pending = [:]
+            var photos = session.photos
+            for i in photos.indices {
+                guard let s = changes[photos[i].id] else { continue }
+                photos[i].settings = s
+                photos[i].edited = true
+            }
+            session.photos = photos
+            changes.keys.forEach { refreshThumbnail($0) }
+        }
+        if let d = pendingDefaults {
+            pendingDefaults = nil
+            session.defaults = d
+        }
+    }
+
+    private func settle() {
+        settleTask?.cancel()
+        settleTask = Task {
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled else { return }
+            flush()
+            draw(fast: false)
+            refreshOutput()
+            saveSoon()
+        }
+    }
 
     private func store<T: Encodable>(_ value: T, _ key: String) {
         if let d = try? JSONEncoder().encode(value) { UserDefaults.standard.set(d, forKey: key) }
@@ -178,17 +249,28 @@ final class AppModel {
     }
 
     func save() {
+        flush()
         do {
-            try session.save()
+            try saveQueue.sync { try session.save() }
             if ProcessInfo.processInfo.environment["ALBA_HOME"] == nil { UserDefaults.standard.set(session.folder, forKey: "lastSession") }
         } catch { say("Không lưu được phiên chụp: \(error.localizedDescription)") }
+    }
+
+    private func saveInBackground() {
+        flush()
+        let copy = session
+        saveQueue.async {
+            do { try copy.save() } catch {
+                DispatchQueue.main.async { [weak self] in self?.say("Không lưu được phiên chụp: \(error.localizedDescription)") }
+            }
+        }
     }
 
     func saveSoon() {
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(nanoseconds: 800_000_000)
-            if !Task.isCancelled { save() }
+            if !Task.isCancelled { saveInBackground() }
         }
     }
 
@@ -197,58 +279,79 @@ final class AppModel {
         let template = settings.frame.kind == .png ? frames.first { $0.id == settings.frame.templateID } : nil
         var overlay: CIImage?
         if let template {
-            overlay = frameImages[template.id] ?? CIImage(contentsOf: frameStore.url(template))
+            overlay = frameImages[template.id] ?? decoded(frameStore.url(template))
             frameImages[template.id] = overlay
         }
         return RenderRequest(settings: settings, analysis: analysis ?? PhotoAnalysis(), preset: preset, lut: presetStore.lut(for: preset),
                              template: template, frameImage: overlay)
     }
 
-    var previewSize: CGFloat { max(2200, output.pixelSize) }
+    private func decoded(_ url: URL) -> CIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage().map { CIImage(cgImage: $0) }
+    }
+
+    var previewSize: CGFloat {
+        let wanted = max(canvas.pixelSize, output.pixelSize)
+        return [2200, 3000].first { $0 >= wanted } ?? 4096
+    }
+
+    @ObservationIgnored private var drawnSize: CGFloat = 0
+
+    private func resized() { if photo != nil, drawnSize != previewSize { draw(fast: false) } }
+
+    private func frame(_ p: Photo, fast: Bool) -> LiveFrame {
+        LiveFrame(photo: p.id, url: p.url, request: request(pending[p.id] ?? p.settings, p.analysis), baseSize: previewSize,
+                  original: showOriginal, clipping: showClipping, fast: fast, actualSize: actualSize, center: viewCenter)
+    }
+
+    private func draw(fast: Bool) {
+        guard let p = photo else { return }
+        drawnSize = previewSize
+        engine.submit(frame(p, fast: fast), to: .main, mirror: output.follows(p.id, latest: session.photos.last?.id))
+    }
+
+    private func received(_ r: LiveReport, _ channel: LiveChannel) {
+        if channel == .output {
+            if !r.failed { output.drew(r.photo) }
+            return
+        }
+        guard focus == r.photo else { return }
+        if r.failed {
+            broken.insert(r.photo)
+            return
+        }
+        frameCount += 1
+        if broken.contains(r.photo) { broken.remove(r.photo) }
+        if !hasFrame { hasFrame = true }
+        if sharpening == r.sharp { sharpening = !r.sharp }
+        if let h = r.histogram { histogram = h }
+        canvas.apply(r)
+    }
 
     func refresh() {
-        guard let p = photo else {
-            preview = nil
+        flush()
+        syncLive()
+        guard photo != nil else {
+            hasFrame = false
             histogram = Histogram()
             return
         }
-        rendering = true
-        pipeline.preview("main", p.url, request(p.settings, p.analysis), size: previewSize, original: showOriginal, clipping: showClipping) { [weak self] result in
-            guard let self, focus == p.id else { return }
-            rendering = false
-            switch result {
-            case let .success(r):
-                preview = r.display
-                histogram = r.histogram
-                broken.remove(p.id)
-                output.offer(r.clean, photo: p.id, latest: session.photos.last?.id)
-            case .failure:
-                preview = nil
-                broken.insert(p.id)
-            }
-        }
+        draw(fast: false)
         refreshOutput()
-        loadFull()
     }
 
     func refreshOutput() {
         guard output.isOn, output.mode == .latest, let last = session.photos.last, last.id != focus else { return }
-        pipeline.preview("output", last.url, request(last.settings, last.analysis), size: previewSize, original: false, clipping: false) { [weak self] result in
-            if case let .success(r) = result { self?.output.offer(r.clean, photo: last.id, latest: last.id) }
-        }
-    }
-
-    private func loadFull() {
-        fullTask?.cancel()
-        guard actualSize, let p = photo else { fullImage = nil; return }
-        fullTask = Task {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled else { return }
-            pipeline.full(p.url, request(p.settings, p.analysis)) { [weak self] image in
-                guard let self, focus == p.id, actualSize else { return }
-                fullImage = image
-            }
-        }
+        var f = frame(last, fast: false)
+        f.original = false
+        f.clipping = false
+        f.actualSize = false
+        engine.submit(f, to: .output)
     }
 
     func refreshThumbnail(_ id: UUID, delay: UInt64 = 0) {
@@ -278,6 +381,7 @@ final class AppModel {
     }
 
     func receive(_ name: String, _ source: PhotoSource, place: (URL) throws -> Void) {
+        flush()
         let original = name as NSString
         let ext = original.pathExtension.lowercased()
         let raw = ImageLoader.rawExtensions.contains(ext)
@@ -340,6 +444,7 @@ final class AppModel {
     }
 
     private func add(_ photos: [Photo], select: Bool) {
+        flush()
         session.photos += photos
         photos.forEach { inspect($0.id) }
         if select, let last = photos.last {
@@ -405,6 +510,7 @@ final class AppModel {
     }
 
     func select(_ id: UUID, command: Bool = false, shift: Bool = false) {
+        flush()
         if shift, let a = anchor.flatMap(index), let b = index(id) {
             selection = Set(session.photos[min(a, b)...max(a, b)].map(\.id))
         } else if command {
@@ -421,7 +527,6 @@ final class AppModel {
             anchor = id
         }
         focus = id
-        fullImage = nil
         refresh()
     }
 
@@ -438,6 +543,7 @@ final class AppModel {
             undoStack[undoStack.count - 1].time = now
             return
         }
+        flush()
         undoStack.append((key, now, Dictionary(uniqueKeysWithValues: targets.compactMap { id in index(id).map { (id, session.photos[$0].settings) } }), session.defaults))
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []
@@ -455,12 +561,14 @@ final class AppModel {
     }
 
     func undo() {
+        flush()
         guard let u = undoStack.popLast() else { return }
         redoStack.append((Dictionary(uniqueKeysWithValues: u.photos.keys.compactMap { id in index(id).map { (id, session.photos[$0].settings) } }), session.defaults))
         restore(u.photos, u.defaults)
     }
 
     func redo() {
+        flush()
         guard let r = redoStack.popLast() else { return }
         undoStack.append(("redo", .distantPast, Dictionary(uniqueKeysWithValues: r.photos.keys.compactMap { id in index(id).map { (id, session.photos[$0].settings) } }), session.defaults))
         restore(r.photos, r.defaults)
@@ -468,28 +576,49 @@ final class AppModel {
 
     func edit(_ key: String, _ change: (inout EditSettings) -> Void) {
         snapshot(key)
-        if usesDefaults { change(&session.defaults) } else {
-            for id in targets {
-                guard let i = index(id) else { continue }
-                change(&session.photos[i].settings)
-                session.photos[i].edited = true
-                refreshThumbnail(id, delay: 250_000_000)
+        if usesDefaults {
+            var d = pendingDefaults ?? session.defaults
+            change(&d)
+            pendingDefaults = d
+            live.settings = d
+        } else {
+            let chosen = selection.isEmpty ? Set([focus].compactMap { $0 }) : selection
+            for p in session.photos where chosen.contains(p.id) {
+                var s = pending[p.id] ?? p.settings
+                change(&s)
+                pending[p.id] = s
+                if p.id == focus { live.settings = s }
             }
-            refresh()
+            draw(fast: true)
         }
-        saveSoon()
+        settle()
     }
 
     func binding<T>(_ path: WritableKeyPath<EditSettings, T>) -> Binding<T> {
         Binding(get: { self.settings[keyPath: path] }, set: { v in self.edit("\(path)") { $0[keyPath: path] = v } })
     }
 
+    func dragCrop(_ move: CGSize, _ shownWidth: CGFloat, _ start: inout CGPoint?) {
+        guard let p = photo, p.info.width > 0, shownWidth > 1 else { return }
+        let r = request(settings, p.analysis)
+        let g = r.geometry(for: CGSize(width: p.info.width, height: p.info.height))
+        let k = pipeline.renderer.placement(g.size, r).canvas.width / shownWidth
+        let from = start ?? CGPoint(x: settings.crop.offsetX, y: settings.crop.offsetY)
+        start = from
+        edit("cropDrag") { s in
+            if g.slack.width > 1 { s.crop.offsetX = min(max(from.x - move.width * k / g.slack.width, -1), 1) }
+            if g.slack.height > 1 { s.crop.offsetY = min(max(from.y - move.height * k / g.slack.height, -1), 1) }
+        }
+    }
+
     func copyEdits() {
+        flush()
         clipboard = photo?.settings
         say("Đã chép chỉnh sửa. Chọn ảnh khác rồi bấm Dán.")
     }
 
     func pasteEdits(confirmed: Bool = false) {
+        flush()
         guard let c = clipboard else { return }
         if !confirmed && targets.contains(where: { id in index(id).map { session.photos[$0].edited } ?? false }) {
             pasteWarning = true
@@ -500,11 +629,16 @@ final class AppModel {
             s = c
             if c.levelMode == .manual { s.levelMode = mode; s.manualAngle = angle }
         }
+        flush()
     }
 
-    func resetEdits() { edit("reset\(Date())") { $0 = EditSettings() } }
+    func resetEdits() {
+        edit("reset\(Date())") { $0 = EditSettings() }
+        flush()
+    }
 
     func useForNew() {
+        flush()
         guard let p = photo else { return }
         snapshot("defaults")
         var s = p.settings
@@ -512,11 +646,13 @@ final class AppModel {
         s.crop.offsetX = 0
         s.crop.offsetY = 0
         session.defaults = s
+        syncLive()
         saveSoon()
         say("Ảnh mới sẽ tự dùng chỉnh sửa này")
     }
 
     func removeSelected() {
+        flush()
         let ids = Set(targets)
         let next = focus.flatMap(index).flatMap { i in session.photos[(i + 1)...].first { !ids.contains($0.id) }?.id }
         session.photos.removeAll { ids.contains($0.id) }
@@ -550,6 +686,7 @@ final class AppModel {
     }
 
     func savePreset(named name: String) {
+        flush()
         guard let p = photo, !name.isEmpty else { return }
         let base = presets.first { $0.id == p.settings.presetID }
         let r = Adjustments.resolve(auto: nil, preset: base?.adjustments.scaled(p.settings.presetAmount), presetReplacesAuto: false, manual: p.settings.manual)
@@ -575,6 +712,7 @@ final class AppModel {
     }
 
     func delete(_ preset: Preset) {
+        flush()
         try? presetStore.delete(preset.id)
         presets = presetStore.all
         if session.defaults.presetID == preset.id { session.defaults.presetID = nil }
@@ -599,6 +737,7 @@ final class AppModel {
     }
 
     func delete(_ frame: FrameTemplate) {
+        flush()
         try? frameStore.delete(frame.id)
         frames = frameStore.templates
         frameImages[frame.id] = nil
@@ -612,9 +751,9 @@ final class AppModel {
         saveSoon()
     }
 
-    var savedSessions: [URL] {
+    func reloadSavedSessions() {
         let all = (try? FileManager.default.contentsOfDirectory(at: library, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return all.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.json").path) && $0.path != session.folder }
+        savedSessions = all.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.json").path) && $0.path != session.folder }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
@@ -623,13 +762,13 @@ final class AppModel {
         save()
         watch(nil)
         session = s
+        reloadSavedSessions()
         thumbnails = [:]
         broken = []
         undoStack = []
         redoStack = []
         editingDefaults = false
-        preview = nil
-        fullImage = nil
+        hasFrame = false
         focus = s.photos.last?.id
         selection = focus.map { [$0] } ?? []
         save()
@@ -639,6 +778,7 @@ final class AppModel {
     }
 
     func newSession(_ name: String) {
+        flush()
         var s = Self.makeSession(named: name.isEmpty ? Self.defaultName : name, in: library)
         s.defaults = session.defaults
         s.backupFolder = session.backupFolder
@@ -651,6 +791,7 @@ final class AppModel {
     }
 
     func runExport(_ ids: [UUID], to folder: URL) {
+        flush()
         let photos = session.photos.filter { ids.contains($0.id) }
         guard !photos.isEmpty, !export.running else { return }
         let jobs = photos.enumerated().map { ($0.offset + 1, $0.element, request($0.element.settings, $0.element.analysis)) }

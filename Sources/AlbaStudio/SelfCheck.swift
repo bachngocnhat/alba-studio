@@ -30,12 +30,96 @@ enum SelfCheck {
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 
+    private static func save(_ image: CGImage?, _ url: URL) {
+        guard let image else { return print("FAIL no pixels \(url.lastPathComponent)") }
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    private static func same(_ a: CGImage?, _ b: CGImage?) -> Bool {
+        guard let a = a?.dataProvider?.data, let b = b?.dataProvider?.data else { return false }
+        return (a as Data) == (b as Data)
+    }
+
+    private static func drag(_ m: AppModel, _ name: String) async {
+        await wait(0.6)
+        var gaps: [Double] = [], i = 0
+        var previous = DispatchTime.now().uptimeNanoseconds
+        let begin = Date(), first = m.frameCount, seen = m.engine.displayedCount
+        while Date().timeIntervalSince(begin) < 3 {
+            let t = DispatchTime.now().uptimeNanoseconds
+            gaps.append(Double(t - previous) / 1e6)
+            previous = t
+            i += 1
+            m.edit("drag") { $0.manual.contrast = Double(i % 100) }
+            await wait(0.012)
+        }
+        let onScreen = Double(m.engine.displayedCount - seen) / 3
+        gaps.sort()
+        print(String(format: "DRAG %@: images %.1f/s, on screen %.1f/s, ticks %.1f/s, main loop gap median %.1f p95 %.1f max %.1f ms", name, Double(m.frameCount - first) / 3, onScreen, Double(i) / 3, gaps[gaps.count / 2], gaps[gaps.count * 95 / 100], gaps.last!))
+        await wait(0.5)
+    }
+
+    private static func sliders(_ v: NSView) -> [NSSlider] {
+        (v as? NSSlider).map { [$0] } ?? v.subviews.flatMap(sliders)
+    }
+
+    private static func mouse(_ m: AppModel, _ window: NSWindow, _ name: String) async {
+        await wait(0.8)
+        guard let s = sliders(window.contentView!).first else { return print("FAIL no slider") }
+        window.level = .floating
+        window.orderFrontRegardless()
+        _ = m.engine.takeTimes()
+        let middle = (s.minValue + s.maxValue) / 2, reach = (s.maxValue - s.minValue) * 0.3
+        var marks: [(Double, Double)] = [], slow: [Double] = []
+        await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) {
+                MainActor.assumeIsolated {
+                    func spin(_ end: Double) { while CACurrentMediaTime() < end { RunLoop.main.run(mode: .eventTracking, before: Date(timeIntervalSinceNow: end - CACurrentMediaTime())) } }
+                    for _ in 0..<3 {
+                        let a = CACurrentMediaTime()
+                        var next = a
+                        while CACurrentMediaTime() - a < 1.2 {
+                            let t = CACurrentMediaTime()
+                            s.doubleValue = middle + sin((t - a) / 1.2 * 2 * .pi) * reach
+                            s.sendAction(s.action, to: s.target)
+                            next = max(next + 0.008, CACurrentMediaTime())
+                            spin(next)
+                            slow.append((CACurrentMediaTime() - t) * 1000)
+                        }
+                        marks.append((a, CACurrentMediaTime()))
+                        spin(CACurrentMediaTime() + 0.35)
+                    }
+                }
+                finished.resume()
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+        await wait(0.6)
+        let t = m.engine.takeTimes().sorted { $0.shown < $1.shown }
+        slow.sort()
+        print(String(format: "MOUSE %@: main loop median %.1f p95 %.1f max %.1f ms, visible %d", name, slow[slow.count / 2], slow[slow.count * 95 / 100], slow.last!, window.occlusionState.contains(.visible) ? 1 : 0))
+        for (part, (a, b)) in marks.enumerated() {
+            let f = t.filter { $0.shown >= a && $0.shown <= b + 0.03 }
+            let gaps = zip(f.dropFirst(), f).map { ($0.shown - $1.shown) * 1000 }.sorted(), lag = f.map { ($0.shown - $0.born) * 1000 }.sorted()
+            guard gaps.count > 3 else { print("  part \(part): too few frames \(f.count)"); continue }
+            print(String(format: "  part %d: %.0f fps, first %.0f ms, gap median %.1f p95 %.1f max %.1f, lag median %.1f p95 %.1f max %.1f", part, Double(f.count) / (b - a), (f[0].shown - a) * 1000, gaps[gaps.count / 2], gaps[gaps.count * 95 / 100], gaps.last!, lag[lag.count / 2], lag[lag.count * 95 / 100], lag.last!))
+        }
+    }
+
     private static func run(_ m: AppModel, _ out: URL, _ samples: URL) async {
         setvbuf(stdout, nil, _IONBF, 0)
         await wait(1)
         let window = NSApp.windows.first { $0.canBecomeMain }
         let fm = FileManager.default
         func snap(_ name: String) async { await wait(0.6); shot(window, out.appendingPathComponent(name + ".png")) }
+        func pixels(_ c: LiveChannel = .main) async -> CGImage? {
+            await wait(0.4)
+            m.engine.capturing = true
+            m.engine.redraw(c)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[c]
+        }
 
         m.theme = .dark
         await snap("00-empty")
@@ -46,9 +130,36 @@ enum SelfCheck {
         await snap("01-grid-dark")
         m.grid = false
         m.select(m.session.photos.first { $0.name.hasPrefix("e_") }!.id)
-        await until("preview") { m.preview != nil && !m.rendering }
+        await until("preview") { m.hasFrame && m.frameCount > 0 }
+        if ProcessInfo.processInfo.environment["ALBA_CHECK_DRAG"] != nil {
+            for t in [Tool.light, .effects] { m.tool = t; await mouse(m, window!, t.rawValue) }
+            m.selectAll()
+            m.tool = .light
+            await mouse(m, window!, "light, all selected")
+            m.select(m.session.photos.first { $0.name.hasPrefix("e_") }!.id)
+            m.actualSize = true
+            await wait(1)
+            await mouse(m, window!, "light, 100 percent")
+            m.actualSize = false
+            if let d = m.output.displays.first(where: { !$0.isMainWindow }) {
+                m.output.toggle(d.id)
+                await mouse(m, window!, "light, external display on")
+                m.output.stop()
+            }
+            if ProcessInfo.processInfo.environment["ALBA_CHECK_DRAG"] == "mouse" { print("DONE"); return NSApp.terminate(nil) }
+            for t in [Tool.light, .info, .crop] { m.tool = t; await drag(m, t.rawValue) }
+            m.tool = .light
+            m.edit("heavy") { $0.manual.clarity = 20; $0.manual.texture = 10; $0.manual.grain = 20; $0.manual.vignette = -20 }
+            await drag(m, "light + effects")
+            m.actualSize = true
+            await until("100 percent ready") { m.canvas.contentSize.width > 4000 && !m.sharpening }
+            await drag(m, "100 percent + effects")
+            print("DONE")
+            return NSApp.terminate(nil)
+        }
         m.tool = .light
         await snap("02-light-dark")
+        save(await pixels(), out.appendingPathComponent("02-canvas.png"))
         m.theme = .light
         m.tool = .preset
         m.edit("preset") { $0.presetID = m.presets[0].id }
@@ -68,6 +179,17 @@ enum SelfCheck {
         m.panelOnLeft = true
         m.edit("kind") { $0.frame.kind = .polaroid }
         await snap("05-frame-left")
+        let e = await pixels()
+        save(e, out.appendingPathComponent("05-canvas.png"))
+        m.grid = true
+        await wait(0.4)
+        m.select(m.session.photos.first { $0.name.hasPrefix("b_") }!.id)
+        await wait(0.4)
+        let atGrid = m.frameCount
+        m.grid = false
+        await until("photo picked in grid is drawn in viewer", 3) { m.frameCount > atGrid }
+        expect("viewer changed photo", !same(e, await pixels()))
+        m.select(m.session.photos.first { $0.name.hasPrefix("e_") }!.id)
         m.panelOnLeft = false
         m.theme = .dark
         m.tool = .effects
@@ -78,10 +200,11 @@ enum SelfCheck {
         await snap("08-camera-dark")
 
         let start = Date()
-        let old = m.preview
+        let old = m.frameCount
         m.edit("speed") { $0.manual.contrast = 33 }
-        await until("slider to screen", 3) { m.preview !== old }
+        await until("slider to screen", 3) { m.frameCount > old }
         print(String(format: "     latency %.0f ms", Date().timeIntervalSince(start) * 1000))
+        await wait(0.4)
         m.undo()
         expect("undo", m.photo?.settings.manual.contrast == 0)
         m.redo()
@@ -97,8 +220,10 @@ enum SelfCheck {
         let angles = Set(m.session.photos.map { $0.analysis!.auto.exposure })
         expect("auto stays per photo", angles.count > 1)
 
+        let zoomStart = m.frameCount
         m.actualSize = true
-        await until("100 percent view") { m.fullImage != nil }
+        await until("100 percent view") { m.frameCount > zoomStart && m.canvas.contentSize.width > 4000 && !m.sharpening }
+        save(await pixels(), out.appendingPathComponent("08-zoom.png"))
         m.actualSize = false
 
         let backup = out.appendingPathComponent("backup"), watch = out.appendingPathComponent("watch")
@@ -111,7 +236,7 @@ enum SelfCheck {
         let first = try! fm.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil).first { $0.pathExtension == "jpg" }!
         try? fm.copyItem(at: first, to: watch.appendingPathComponent("DSC00100.JPG"))
         await until("watched photo appears") { m.session.photos.count == before + 1 }
-        await until("watched photo on screen") { m.focus == m.session.photos.last?.id && m.preview != nil && !m.rendering }
+        await until("watched photo on screen") { m.focus == m.session.photos.last?.id && m.hasFrame && m.frameCount > 0 }
         expect("new photo gets defaults", m.photo?.settings.frame.kind == .polaroid)
         expect("shot count", m.session.shots == 1)
         await until("backup") { m.session.photos.last?.backup == .done }
@@ -127,22 +252,28 @@ enum SelfCheck {
         print("     displays: \(m.output.displays.map { "\($0.name)\($0.isMainWindow ? "*" : "")" })")
         if let d = m.output.displays.first(where: { !$0.isMainWindow }) {
             m.output.toggle(d.id)
-            await until("external display shows photo") { m.output.isOn && m.output.image != nil }
+            await until("external display shows photo") { m.output.isOn && m.output.shown == m.focus }
             await wait(0.5)
             let w = NSApp.windows.first { $0.title == "Alba Studio Output" }
             print("     output=\(w?.frame ?? .zero) on=\(w?.screen?.frame ?? .zero) main=\(window?.frame ?? .zero) on=\(window?.screen?.frame ?? .zero) screens=\(NSScreen.screens.map(\.frame))")
             expect("covers whole screen", w?.frame == w?.screen?.frame && w?.screen !== window?.screen)
-            shot(w, out.appendingPathComponent("09-external.png"))
-            let shown = m.output.image
+            let shown = await pixels(.output)
+            save(shown, out.appendingPathComponent("09-external.png"))
+            await wait(0.3)
+            let held = m.output.drawn, heldID = m.output.shown
             m.output.mode = .hold
             m.select(m.session.photos[0].id)
             await wait(0.8)
-            expect("hold keeps image", m.output.image === shown)
+            expect("hold keeps image", m.output.drawn == held && m.output.shown == heldID && m.focus != heldID)
+            expect("hold keeps pixels", same(shown, await pixels(.output)))
             m.output.mode = .selected
-            await until("follows selection") { m.output.image !== shown }
+            await wait(0.1)
+            await until("follows selection") { m.output.shown == m.focus && m.output.drawn > held }
+            let plain = await pixels(.output), plainMain = await pixels()
             m.showClipping = true
             await wait(0.6)
-            expect("clipping marks stay off external", m.output.image !== m.preview)
+            expect("clipping marks show in app", !same(plainMain, await pixels()))
+            expect("clipping marks stay off external", same(plain, await pixels(.output)))
             m.showClipping = false
             if let target = NSScreen.screens.first(where: { OutputController.identifier($0) == d.id }), let window {
                 let origin = window.frame.origin

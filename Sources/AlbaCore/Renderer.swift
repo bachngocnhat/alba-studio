@@ -48,7 +48,7 @@ public final class Renderer {
     public let context: CIContext
     private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private lazy var clipCube = ColorBaker.clippingCube()
-    private var cubes: [(Adjustments, String?, Double, Data)] = []
+    private var cubes: [(Adjustments, String?, Double, Int, Data)] = []
     private let lock = NSLock()
 
     public init() {
@@ -65,26 +65,26 @@ public final class Renderer {
         return CIImage(bitmapData: data, bytesPerRow: row, size: CGSize(width: w, height: h), format: .RGBAh, colorSpace: ImageLoader.linearSpace)
     }
 
-    private func cube(_ a: Adjustments, _ r: RenderRequest) -> Data {
+    private func cube(_ a: Adjustments, _ r: RenderRequest, _ n: Int) -> Data {
         let key = r.preset?.lutFile
         lock.lock()
-        if let hit = cubes.first(where: { $0.0 == a && $0.1 == key && $0.2 == r.settings.presetAmount }) {
+        if let hit = cubes.first(where: { $0.0 == a && $0.1 == key && $0.2 == r.settings.presetAmount && $0.3 == n }) {
             lock.unlock()
-            return hit.3
+            return hit.4
         }
         lock.unlock()
-        let data = ColorBaker.bake(a, lut: r.lut, lutAmount: min(r.settings.presetAmount, 1))
+        let data = ColorBaker.bake(a, lut: r.lut, lutAmount: min(r.settings.presetAmount, 1), dimension: n)
         lock.lock()
-        cubes.append((a, key, r.settings.presetAmount, data))
+        cubes.append((a, key, r.settings.presetAmount, n, data))
         if cubes.count > 6 { cubes.removeFirst() }
         lock.unlock()
         return data
     }
 
-    private func applyCube(_ image: CIImage, _ data: Data) -> CIImage {
+    private func applyCube(_ image: CIImage, _ data: Data, _ n: Int = ColorBaker.dimension) -> CIImage {
         let f = CIFilter.colorCubeWithColorSpace()
         f.inputImage = image
-        f.cubeDimension = Float(ColorBaker.dimension)
+        f.cubeDimension = Float(n)
         f.cubeData = data
         f.colorSpace = sRGB
         return f.outputImage ?? image
@@ -110,13 +110,15 @@ public final class Renderer {
             kCIInputRadiusKey: radius, kCIInputIntensityKey: amount]).cropped(to: image.extent)
     }
 
-    public func develop(_ base: CIImage, _ r: RenderRequest) -> CIImage {
+    public func develop(_ base: CIImage, _ r: RenderRequest, size: CGSize? = nil, fast: Bool = false) -> CIImage {
+        let size = size ?? base.extent.size
+        let n = fast ? ColorBaker.fastDimension : ColorBaker.dimension
         let a = r.adjustments
-        let g = r.geometry(for: base.extent.size)
+        let g = r.geometry(for: size)
         let rect = CGRect(x: 0, y: 0, width: max(g.size.width.rounded(.down), 1), height: max(g.size.height.rounded(.down), 1))
         var image = base.clampedToExtent().transformed(by: g.transform).cropped(to: rect)
-        let long = max(base.extent.width, base.extent.height)
-        image = applyCube(gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r)).cropped(to: rect)
+        let long = max(size.width, size.height)
+        image = applyCube(gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r, n), n).cropped(to: rect)
         image = detail(image, long * 0.012, a.clarity / 100 * 0.55)
         image = detail(image, long * 0.0018, a.texture / 100 * 0.8)
         image = detail(image, max(long * 0.0004, 0.6), a.sharpness / 100 * 1.6)
@@ -152,23 +154,33 @@ public final class Renderer {
                        colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) ?? .white
     }
 
+    public func placement(_ size: CGSize, _ r: RenderRequest) -> (canvas: CGSize, origin: CGPoint) {
+        switch r.settings.frame.kind {
+        case .none: return (size, .zero)
+        case .border, .polaroid:
+            let side = (max(size.width, size.height) * r.settings.frame.width / 100).rounded()
+            let bottom = r.settings.frame.kind == .polaroid ? (side * 3.2).rounded() : side
+            return (CGSize(width: size.width + side * 2, height: size.height + side + bottom), CGPoint(x: side, y: bottom))
+        case .png:
+            guard let t = r.template, r.frameImage != nil, let slot = t.slots.first else { return (size, .zero) }
+            let k = size.width / (slot.width * t.pixelWidth)
+            let canvas = CGSize(width: (t.pixelWidth * k).rounded(), height: (t.pixelHeight * k).rounded())
+            return (canvas, CGPoint(x: canvas.width * slot.minX, y: canvas.height * (1 - slot.maxY)))
+        }
+    }
+
     public func framed(_ image: CIImage, _ r: RenderRequest) -> CIImage {
-        let e = image.extent
+        let p = placement(image.extent.size, r)
+        let canvas = CGRect(origin: .zero, size: p.canvas)
         switch r.settings.frame.kind {
         case .none: return image
         case .border, .polaroid:
-            let side = (max(e.width, e.height) * r.settings.frame.width / 100).rounded()
-            let bottom = r.settings.frame.kind == .polaroid ? (side * 3.2).rounded() : side
-            let canvas = CGRect(x: 0, y: 0, width: e.width + side * 2, height: e.height + side + bottom)
-            return image.transformed(by: CGAffineTransform(translationX: side, y: bottom))
+            return image.transformed(by: CGAffineTransform(translationX: p.origin.x, y: p.origin.y))
                 .composited(over: CIImage(color: Self.color(r.settings.frame.colorHex)).cropped(to: canvas)).cropped(to: canvas)
         case .png:
-            guard let t = r.template, let overlay = r.frameImage, let slot = t.slots.first else { return image }
-            let k = e.width / (slot.width * t.pixelWidth)
-            let canvas = CGRect(x: 0, y: 0, width: (t.pixelWidth * k).rounded(), height: (t.pixelHeight * k).rounded())
-            let y = canvas.height * (1 - slot.maxY)
+            guard let overlay = r.frameImage, p.canvas != image.extent.size else { return image }
             let sized = overlay.transformed(by: CGAffineTransform(scaleX: canvas.width / overlay.extent.width, y: canvas.height / overlay.extent.height))
-            return sized.composited(over: image.transformed(by: CGAffineTransform(translationX: canvas.width * slot.minX, y: y))).cropped(to: canvas)
+            return sized.composited(over: image.transformed(by: CGAffineTransform(translationX: p.origin.x, y: p.origin.y))).cropped(to: canvas)
         }
     }
 

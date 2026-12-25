@@ -71,51 +71,83 @@ struct MainView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        @Bindable var model = model
-        ToolbarItem(placement: .navigation) {
-            Menu {
-                Button("Phiên chụp mới…", systemImage: "plus") { model.showSession = true }
-                Button("Mở thư mục phiên", systemImage: "folder") { NSWorkspace.shared.open(model.session.folderURL) }
-                let old = model.savedSessions
-                if !old.isEmpty {
-                    Divider()
-                    ForEach(old.prefix(15), id: \.self) { u in Button(u.lastPathComponent) { model.openSession(u) } }
-                }
-            } label: { Label("Phiên chụp", systemImage: "folder") }
-            .help("Phiên chụp")
-        }
-        ToolbarItemGroup(placement: .principal) {
-            Picker("Chế độ xem", selection: $model.grid) {
-                Label("Xem lớn", systemImage: "photo").tag(false)
-                Label("Lưới ảnh", systemImage: "square.grid.2x2").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .help("Xem lớn hoặc lưới ảnh")
-        }
+        ToolbarItem(placement: .navigation) { SessionMenu() }
+        ToolbarItem(placement: .principal) { ViewPicker() }
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
                 Button("Từ thư viện Ảnh…", systemImage: "photo.on.rectangle") { showPicker = true }
                 Button("Từ thư mục hoặc thẻ nhớ…", systemImage: "folder.badge.plus") { model.chooseFiles() }
             } label: { Label("Thêm ảnh", systemImage: "photo.badge.plus") }
             .help("Thêm ảnh")
-            Toggle(isOn: $model.showOriginal) { Label("Ảnh gốc", systemImage: "rectangle.righthalf.inset.filled") }.help("Xem ảnh gốc (⌘B)")
-            Toggle(isOn: $model.showClipping) { Label("Cháy/thiếu sáng", systemImage: "exclamationmark.triangle") }.help("Đánh dấu vùng cháy và thiếu sáng (⌘J)")
-            Toggle(isOn: $model.actualSize) { Label("100%", systemImage: "plus.magnifyingglass") }.help("Phóng 100% (⌘1)")
+            ViewToggles()
             OutputMenu()
-            Menu {
-                Picker("Giao diện", selection: $model.theme) {
-                    ForEach(Theme.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                }.pickerStyle(.inline)
-                Picker("Thanh công cụ", selection: $model.panelOnLeft) {
-                    Label("Bên trái", systemImage: "sidebar.left").tag(true)
-                    Label("Bên phải", systemImage: "sidebar.right").tag(false)
-                }.pickerStyle(.inline)
-            } label: { Label("Giao diện", systemImage: model.theme.icon) }
-            .help("Sáng, tối và vị trí thanh công cụ")
-            Button { model.showExport = true } label: { Label("Xuất ảnh", systemImage: "square.and.arrow.up") }
-                .disabled(model.session.photos.isEmpty)
-                .help("Xuất ảnh (⌘E)")
+            AppearanceMenu()
+            ExportButton()
         }
+    }
+}
+
+struct SessionMenu: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Menu {
+            Button("Phiên chụp mới…", systemImage: "plus") { model.showSession = true }
+            Button("Mở thư mục phiên", systemImage: "folder") { NSWorkspace.shared.open(model.session.folderURL) }
+            if !model.savedSessions.isEmpty {
+                Divider()
+                ForEach(model.savedSessions.prefix(15), id: \.self) { u in Button(u.lastPathComponent) { model.openSession(u) } }
+            }
+        } label: { Label("Phiên chụp", systemImage: "folder") }
+        .help("Phiên chụp")
+    }
+}
+
+struct ViewPicker: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        Picker("Chế độ xem", selection: $model.grid) {
+            Label("Xem lớn", systemImage: "photo").tag(false)
+            Label("Lưới ảnh", systemImage: "square.grid.2x2").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .help("Xem lớn hoặc lưới ảnh")
+    }
+}
+
+struct ViewToggles: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        Toggle(isOn: $model.showOriginal) { Label("Ảnh gốc", systemImage: "rectangle.righthalf.inset.filled") }.help("Xem ảnh gốc (⌘B)")
+        Toggle(isOn: $model.showClipping) { Label("Cháy/thiếu sáng", systemImage: "exclamationmark.triangle") }.help("Đánh dấu vùng cháy và thiếu sáng (⌘J)")
+        Toggle(isOn: $model.actualSize) { Label("100%", systemImage: "plus.magnifyingglass") }.help("Phóng 100%, kéo ảnh để di chuyển (⌘1)")
+    }
+}
+
+struct AppearanceMenu: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        Menu {
+            Picker("Giao diện", selection: $model.theme) {
+                ForEach(Theme.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+            }.pickerStyle(.inline)
+            Picker("Thanh công cụ", selection: $model.panelOnLeft) {
+                Label("Bên trái", systemImage: "sidebar.left").tag(true)
+                Label("Bên phải", systemImage: "sidebar.right").tag(false)
+            }.pickerStyle(.inline)
+        } label: { Label("Giao diện", systemImage: model.theme.icon) }
+        .help("Sáng, tối và vị trí thanh công cụ")
+    }
+}
+
+struct ExportButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Button { model.showExport = true } label: { Label("Xuất ảnh", systemImage: "square.and.arrow.up") }
+            .disabled(model.session.photos.isEmpty)
+            .help("Xuất ảnh (⌘E)")
     }
 }
 
@@ -177,64 +209,40 @@ struct EmptyState: View {
     }
 }
 
-struct Viewer: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.displayScale) private var scale
-    @State private var dragStart: CGPoint?
+struct CanvasHost: NSViewRepresentable {
+    let model: AppModel
+    let grid: Bool
+    let draggable: Bool
 
-    var body: some View {
-        GeometryReader { geo in
-            if let p = model.photo, model.broken.contains(p.id) {
-                ContentUnavailableView("Không đọc được \(p.name)", systemImage: "photo.badge.exclamationmark", description: Text("File có thể đã bị di chuyển hoặc định dạng chưa được hỗ trợ."))
-            } else if model.actualSize, let full = model.fullImage {
-                ScrollView([.horizontal, .vertical]) {
-                    Image(decorative: full, scale: scale).frame(minWidth: geo.size.width, minHeight: geo.size.height)
-                }
-                .defaultScrollAnchor(.center)
-            } else if let image = model.preview {
-                Image(decorative: image, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                    .overlay { if model.tool == .crop && !model.showOriginal { ThirdsGrid() } }
-                    .gesture(drag(geo.size, image), including: model.tool == .crop ? .all : .none)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if model.actualSize && model.fullImage == nil || model.preview == nil && !model.broken.contains(model.focus ?? UUID()) {
-                ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
+    final class Coordinator { var start: CGPoint? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> PhotoCanvas { model.canvas }
 
-    private func drag(_ area: CGSize, _ image: CGImage) -> some Gesture {
-        DragGesture(minimumDistance: 2).onChanged { v in
-            guard let p = model.photo, p.info.width > 0 else { return }
-            let g = model.request(p.settings, p.analysis).geometry(for: CGSize(width: p.info.width, height: p.info.height))
-            let shown = min((area.width - 32) / CGFloat(image.width), (area.height - 32) / CGFloat(image.height)) * CGFloat(image.width)
-            let k = g.size.width / max(shown, 1)
-            let start = dragStart ?? CGPoint(x: p.settings.crop.offsetX, y: p.settings.crop.offsetY)
-            dragStart = start
-            model.edit("cropDrag") { s in
-                if g.slack.width > 1 { s.crop.offsetX = min(max(start.x - v.translation.width * k / g.slack.width, -1), 1) }
-                if g.slack.height > 1 { s.crop.offsetY = min(max(start.y + v.translation.height * k / g.slack.height, -1), 1) }
-            }
-        }
-        .onEnded { _ in dragStart = nil }
+    func updateNSView(_ canvas: PhotoCanvas, context: Context) {
+        canvas.showGrid = grid
+        let state = context.coordinator
+        canvas.onDrag = draggable ? { move, ended in
+            if ended { state.start = nil } else { model.dragCrop(move, canvas.shownWidth, &state.start) }
+        } : nil
     }
 }
 
-struct ThirdsGrid: View {
+struct Viewer: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        GeometryReader { g in
-            Path { p in
-                for i in 1..<3 {
-                    let x = g.size.width * CGFloat(i) / 3, y = g.size.height * CGFloat(i) / 3
-                    p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: g.size.height))
-                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: g.size.width, y: y))
-                }
+        let bad = model.focus.map(model.broken.contains) ?? false
+        let cropping = model.tool == .crop && !model.showOriginal
+        ZStack {
+            CanvasHost(model: model, grid: cropping, draggable: cropping).opacity(bad ? 0 : 1)
+                .accessibilityLabel(model.photo?.name ?? "Ảnh")
+            if bad {
+                ContentUnavailableView("Không đọc được \(model.photo?.name ?? "ảnh")", systemImage: "photo.badge.exclamationmark", description: Text("File có thể đã bị di chuyển hoặc định dạng chưa được hỗ trợ."))
+            } else if !model.hasFrame { ProgressView().controlSize(.large) } else if model.actualSize && model.sharpening {
+                ProgressView().controlSize(.small).padding(8).background(.regularMaterial, in: Circle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(12)
             }
-            .stroke(.white.opacity(0.55), lineWidth: 0.7)
-            .shadow(color: .black.opacity(0.6), radius: 0.5)
         }
-        .allowsHitTesting(false)
     }
 }
 
