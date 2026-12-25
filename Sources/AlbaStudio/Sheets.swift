@@ -42,7 +42,7 @@ struct ExportSheet: View {
                 }
                 if model.exportOptions.format == .jpeg {
                     LabeledContent(tr("Chất lượng", "Quality")) {
-                        HStack { Slider(value: $model.exportOptions.quality, in: 0.5...1); Text("\(Int(model.exportOptions.quality * 100))%").monospacedDigit().frame(width: 44, alignment: .trailing) }
+                        HStack { AlbaSlider(title: tr("Chất lượng", "Quality"), value: model.exportOptions.quality, range: 0.5...1) { model.exportOptions.quality = $0 }; Text("\(Int(model.exportOptions.quality * 100))%").monospacedDigit().frame(width: 44, alignment: .trailing) }
                     }
                 }
                 Picker(tr("Cạnh dài", "Long edge"), selection: $model.exportOptions.longEdge) {
@@ -63,6 +63,7 @@ struct ExportSheet: View {
                 if model.exportOptions.writeSidecar { Toggle(tr("Thay file .xmp đã có", "Replace existing .xmp files"), isOn: $model.exportOptions.replaceSidecar) }
             }
             .formStyle(.grouped)
+            .toggleStyle(AlbaSwitch())
             .disabled(model.export.running)
 
             if model.export.total > 0 {

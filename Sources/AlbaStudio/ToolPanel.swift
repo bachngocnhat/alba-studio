@@ -19,8 +19,8 @@ struct ToolPanel: View {
                         Text(t.title).font(.system(size: 10))
                     }
                     .frame(width: 64, height: 52)
-                    .foregroundStyle(model.tool == t ? Color.accentColor : Color.primary.opacity(0.75))
-                    .background(model.tool == t ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(model.tool == t ? Brand.selected : Color.primary.opacity(0.75))
+                    .background(model.tool == t ? Brand.selected.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -63,12 +63,10 @@ struct TargetBar: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        Picker(tr("Áp dụng cho", "Apply to"), selection: $model.editingDefaults) {
-            Text(model.selection.count > 1 ? tr("\(model.selection.count) ảnh đã chọn", "\(model.selection.count) selected") : tr("Ảnh này", "This photo")).tag(false)
-            Text(tr("Ảnh chụp mới", "New photos")).tag(true)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        Segments(title: tr("Áp dụng cho", "Apply to"), selection: $model.editingDefaults, items: [
+            (model.selection.count > 1 ? tr("\(model.selection.count) ảnh đã chọn", "\(model.selection.count) selected") : tr("Ảnh này", "This photo"), false),
+            (tr("Ảnh chụp mới", "New photos"), true)
+        ])
         .help(tr("Chỉnh ảnh đang chọn, hoặc đặt sẵn cho ảnh chụp sau này", "Edit the selected photos, or set defaults for upcoming shots"))
     }
 }
@@ -178,7 +176,7 @@ struct SliderFace: View, Equatable {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { set(reset) }
             .help(tr("Bấm đúp để đặt lại", "Double-click to reset"))
-            Slider(value: Binding(get: { value }, set: set), in: range).controlSize(.small).accessibilityLabel(title)
+            AlbaSlider(title: title, value: value, range: range, set: set)
         }
         .font(.callout)
     }
@@ -188,7 +186,7 @@ struct AutoRow: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: model.binding(\.autoEnabled)) { Label(tr("Tự chỉnh sáng và màu", "Auto light and color"), systemImage: "wand.and.stars") }.toggleStyle(.switch)
+            Toggle(isOn: model.binding(\.autoEnabled)) { Label(tr("Tự chỉnh sáng và màu", "Auto light and color"), systemImage: "wand.and.stars") }.toggleStyle(AlbaSwitch())
             if model.settings.autoEnabled, !model.usesDefaults, let a = model.photo?.analysis?.auto {
                 Text(String(format: tr("Auto: sáng %+.2f, vùng sáng %+.0f, vùng tối %+.0f, tương phản %+.0f", "Auto: exposure %+.2f, highlights %+.0f, shadows %+.0f, contrast %+.0f"), a.exposure, a.highlights, a.shadows, a.contrast))
                     .font(.caption).foregroundStyle(.secondary)
@@ -217,6 +215,23 @@ struct LightPanel: View {
     }
 }
 
+struct UseForNewRow: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let same = model.newPhotosMatch
+        let name = model.session.defaults.presetID.flatMap { id in model.presets.first { $0.id == id }?.name } ?? tr("không có preset", "no preset")
+        VStack(alignment: .leading, spacing: 5) {
+            Button { model.useForNew() } label: {
+                Label(same ? tr("Ảnh chụp mới đang dùng kiểu này", "New photos use this look") : tr("Dùng cho ảnh chụp mới", "Use for New Photos"), systemImage: same ? "checkmark" : "camera.badge.ellipsis")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(same)
+            .help(tr("Ảnh chụp sau sẽ nhận preset, ánh sáng, màu, hiệu ứng, khung và tỉ lệ cắt của ảnh này", "Upcoming shots get this photo's preset, light, color, effects, frame and crop ratio"))
+            if !same { Text(tr("Ảnh chụp mới hiện dùng: \(name)", "New photos now use: \(name)")).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        }
+    }
+}
+
 struct PresetPanel: View {
     @Environment(AppModel.self) private var model
     @State private var naming = false
@@ -229,6 +244,7 @@ struct PresetPanel: View {
             Button(tr("Nhập…", "Import…"), systemImage: "square.and.arrow.down") { model.importPresets() }
             Button(tr("Lưu từ ảnh…", "Save from Photo…"), systemImage: "plus") { name = ""; naming = true }.disabled(model.photo == nil)
         }
+        if !model.usesDefaults { UseForNewRow() }
         if model.settings.presetID != nil {
             VStack(alignment: .leading, spacing: 10) {
                 SliderRow(title: tr("Độ mạnh", "Strength"), path: \.presetAmount, range: 0...1.5, reset: 1, format: "%.2f")
@@ -278,14 +294,14 @@ struct PresetPanel: View {
         let on = model.settings.presetID == p?.id
         return Button { model.edit("preset") { $0.presetID = p?.id; $0.presetAmount = 1 } } label: {
             HStack {
-                Image(systemName: p == nil ? "circle.slash" : p?.lutFile != nil ? "cube" : "camera.filters").foregroundStyle(on ? Color.accentColor : .secondary).frame(width: 18)
+                Image(systemName: p == nil ? "circle.slash" : p?.lutFile != nil ? "cube" : "camera.filters").foregroundStyle(on ? Brand.selected : .secondary).frame(width: 18)
                 Text(p?.name ?? tr("Không dùng preset", "No preset")).lineLimit(1)
                 Spacer()
                 if let p, !p.ignored.isEmpty { Image(systemName: "info.circle").foregroundStyle(.secondary).help(tr("Không hỗ trợ: ", "Not supported: ") + p.ignoredTitles.joined(separator: ", ")) }
-                if on { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(on ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(on ? Brand.selected.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -323,11 +339,9 @@ struct CropPanel: View {
     var body: some View {
         let s = model.settings
         Group2(title: tr("Cân đường chân trời", "Level the horizon")) {
-            Picker(tr("Cân ngang", "Level"), selection: model.binding(\.levelMode)) {
-                Text(tr("Tắt", "Off")).tag(LevelMode.off)
-                Text(tr("Tự động", "Auto")).tag(LevelMode.auto)
-                Text(tr("Tự xoay", "Manual")).tag(LevelMode.manual)
-            }.pickerStyle(.segmented).labelsHidden()
+            Segments(title: tr("Cân ngang", "Level"), selection: model.binding(\.levelMode), items: [
+                (tr("Tắt", "Off"), .off), (tr("Tự động", "Auto"), .auto), (tr("Tự xoay", "Manual"), .manual)
+            ])
             if s.levelMode == .manual { SliderRow(title: tr("Góc xoay", "Angle"), path: \.manualAngle, range: -15...15, format: "%+.1f°") }
             if s.levelMode == .auto && !model.usesDefaults { levelNote }
         }
@@ -340,8 +354,8 @@ struct CropPanel: View {
                         let on = s.crop.ratioWidth == r.1 && s.crop.ratioHeight == r.2
                         Button { set(r.1, r.2) } label: {
                             Text(r.0).font(.callout).frame(maxWidth: .infinity).padding(.vertical, 6)
-                                .background(on ? Color.accentColor.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Color.accentColor : Color(nsColor: .separatorColor)))
+                                .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -381,13 +395,9 @@ struct FramePanel: View {
     var body: some View {
         let s = model.settings
         Group2(title: tr("Kiểu khung", "Frame style")) {
-            Picker(tr("Kiểu khung", "Frame style"), selection: kind) {
-                Text(tr("Không", "None")).tag(FrameKind.none)
-                Text(tr("Viền", "Border")).tag(FrameKind.border)
-                Text("Polaroid").tag(FrameKind.polaroid)
-                Text("Film").tag(FrameKind.film)
-                Text("PNG").tag(FrameKind.png)
-            }.pickerStyle(.segmented).labelsHidden()
+            Segments(title: tr("Kiểu khung", "Frame style"), selection: kind, items: [
+                (tr("Không", "None"), .none), (tr("Viền", "Border"), .border), ("Polaroid", .polaroid), ("Film", .film), ("PNG", .png)
+            ])
         }
         if s.frame.kind == .border || s.frame.kind == .polaroid {
             SliderRow(title: tr("Độ dày", "Thickness"), path: \.frame.width, range: 1...15, reset: 4, format: "%.1f%%")
@@ -399,8 +409,8 @@ struct FramePanel: View {
                     let on = s.frame.film == f
                     Button { model.edit("film") { $0.frame.film = f } } label: {
                         Text(name(f)).font(.callout).frame(maxWidth: .infinity).padding(.vertical, 8)
-                            .background(on ? Color.accentColor.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Color.accentColor : Color(nsColor: .separatorColor)))
+                            .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
                     }.buttonStyle(.plain)
                 }
             }
@@ -418,10 +428,10 @@ struct FramePanel: View {
                         if let i = NSImage(contentsOf: model.frameStore.url(f)) { Image(nsImage: i).resizable().aspectRatio(contentMode: .fit).frame(width: 44, height: 44) }
                         Text(f.name).lineLimit(1)
                         Spacer()
-                        if on { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                        if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
                     }
                     .padding(6)
-                    .background(on ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .background(on ? Brand.selected.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

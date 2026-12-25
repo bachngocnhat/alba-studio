@@ -227,10 +227,21 @@ enum SelfCheck {
         m.tool = .light
         let untouched = m.settings.manual
         m.edit("accent") { $0.manual.contrast = 24; $0.manual.shadows = -18 }
+        NSApp.activate(ignoringOtherApps: true)
         await snap("08-accent-dark")
         m.theme = .light
+        NSApp.activate(ignoringOtherApps: true)
         await snap("08-accent-light")
         m.theme = .dark
+        if let window, let s = sliders(window.contentView!).first {
+            s.doubleValue = 1.5
+            s.sendAction(s.action, to: s.target)
+            await wait(0.3)
+            expect("slider edits photo", abs(m.live.settings.manual.exposure - 1.5) < 0.01)
+            m.undo()
+            await wait(0.3)
+            expect("slider follows undo", abs(s.doubleValue - m.live.settings.manual.exposure) < 0.01)
+        } else { print("FAIL no slider") }
         m.edit("accent back") { $0.manual = untouched }
         await wait(0.4)
 
@@ -265,13 +276,23 @@ enum SelfCheck {
         try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
         try? fm.createDirectory(at: watch, withIntermediateDirectories: true)
         m.setBackup(backup)
+        m.tool = .preset
+        await snap("12-use-for-new")
         m.useForNew()
+        expect("new photos match", m.newPhotosMatch)
+        await snap("13-new-photos-match")
         m.watch(watch)
         let before = m.session.photos.count
         let first = try! fm.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil).first { $0.pathExtension == "jpg" }!
         try? fm.copyItem(at: first, to: watch.appendingPathComponent("DSC00100.JPG"))
         await until("watched photo appears") { m.session.photos.count == before + 1 }
         await until("watched photo on screen") { m.focus == m.session.photos.last?.id && m.hasFrame && m.frameCount > 0 }
+        await wait(1)
+        for place in [StripPlace.left, .right, .bottom] {
+            m.filmstrip = place
+            await snap("14-strip-\(place.rawValue)")
+        }
+        m.filmstrip = .left
         expect("new photo gets defaults", m.photo?.settings.frame.kind == .polaroid)
         expect("shot count", m.session.shots == 1)
         await until("backup") { m.session.photos.last?.backup == .done }

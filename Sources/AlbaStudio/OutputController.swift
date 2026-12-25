@@ -19,9 +19,15 @@ struct DisplayInfo: Identifiable, Equatable {
 final class OutputController {
     private(set) var displays: [DisplayInfo] = []
     private(set) var activeID: String?
-    @ObservationIgnored private(set) var shown: UUID?
+    private(set) var shown: UUID?
     @ObservationIgnored private(set) var drawn = 0
     var mode: OutputMode = .selected { didSet { if mode != .hold { model?.refresh() } } }
+    var strip = StripPlace.stored("outputStrip", .off) {
+        didSet {
+            UserDefaults.standard.set(strip.rawValue, forKey: "outputStrip")
+            (window?.contentView as? OutputView)?.place = strip
+        }
+    }
     var isOn: Bool { window != nil }
 
     private var window: NSWindow?
@@ -108,7 +114,7 @@ final class OutputController {
         w.backgroundColor = .black
         w.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        w.contentView = model.map { PhotoCanvas(engine: $0.engine, channel: .output, inset: 0) }
+        w.contentView = model.map { OutputView(model: $0, place: strip) }
         w.setFrame(screen.frame, display: true)
         w.orderFrontRegardless()
         window = w
@@ -127,7 +133,7 @@ final class OutputController {
     }
 
     func drew(_ photo: UUID) {
-        shown = photo
+        if shown != photo { shown = photo }
         drawn += 1
     }
 }

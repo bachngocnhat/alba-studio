@@ -3,10 +3,29 @@ import SwiftUI
 
 enum Brand {
     static let primary = Color(nsColor: color(0xFF6B3D))
-    static let text = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? color(0xFF6B3D) : color(0xC43E12) })
+    static let text = adaptive(light: 0xC43E12, dark: 0xFF6B3D)
+    static let selected = adaptive(light: 0x2E2E33, dark: 0xECECF0)
+
+    static let fill = dynamic(light: 0x55555C, dark: 0xB4B4BC)
+    static let track = dynamic(light: 0xCDCDD2, dark: 0x55555A)
+    static let switchOn = dynamic(light: 0x55555C, dark: 0x94949D)
+    static let segment = dynamic(light: 0x55555C, dark: 0x7A7A83)
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color { Color(nsColor: dynamic(light: light, dark: dark)) }
+
+    private static func dynamic(light: UInt32, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? color(dark) : color(light) }
+    }
 
     fileprivate static func color(_ h: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1)
+    }
+}
+
+struct ControlTint: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content.tint(Color(nsColor: Brand.color(scheme == .dark ? 0xE6E6EC : 0xB4B4BC)))
     }
 }
 

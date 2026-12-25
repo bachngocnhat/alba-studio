@@ -122,6 +122,7 @@ final class AppModel {
             toast = nil
         }
     }
+    var filmstrip = StripPlace.stored("filmstrip", .left) { didSet { UserDefaults.standard.set(filmstrip.rawValue, forKey: "filmstrip") } }
     var panelOnLeft: Bool { didSet { UserDefaults.standard.set(panelOnLeft, forKey: "panelOnLeft") } }
 
     let camera = CameraService()
@@ -676,15 +677,21 @@ final class AppModel {
         flush()
     }
 
+    var newPhotosMatch: Bool { photo != nil && forNew(settings) == (pendingDefaults ?? session.defaults) }
+
+    private func forNew(_ settings: EditSettings) -> EditSettings {
+        var s = settings
+        if s.levelMode == .manual { s.levelMode = .auto; s.manualAngle = 0 }
+        s.crop.offsetX = 0
+        s.crop.offsetY = 0
+        return s
+    }
+
     func useForNew() {
         flush()
         guard let p = photo else { return }
         snapshot("defaults")
-        var s = p.settings
-        if s.levelMode == .manual { s.levelMode = .auto; s.manualAngle = 0 }
-        s.crop.offsetX = 0
-        s.crop.offsetY = 0
-        session.defaults = s
+        session.defaults = forNew(p.settings)
         syncLive()
         saveSoon()
         say(tr("Ảnh mới sẽ tự dùng chỉnh sửa này", "New photos will use these edits"))

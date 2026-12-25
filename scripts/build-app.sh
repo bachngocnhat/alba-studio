@@ -1,15 +1,18 @@
 #!/bin/zsh
 set -euo pipefail
 cd "${0:A:h}/.."
-swift build -c release --product AlbaStudio
-BIN="$(swift build -c release --show-bin-path)/AlbaStudio"
-APP="build/Alba Studio.app"
+CONFIG="${1:-release}"
+swift build -c "$CONFIG" --product AlbaStudio
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/AlbaStudio"
+APP="${2:-build/Alba Studio.app}"
 rm -rf "$APP" build/icon.iconset
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/AlbaStudio"
 swift scripts/icon.swift build/icon.iconset
 iconutil -c icns build/icon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf build/icon.iconset
+xcrun actool scripts/Assets.xcassets --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target 14.0 --accent-color AccentColor --output-partial-info-plist build/accent.plist > /dev/null
+rm -f build/accent.plist
 cat > "$APP/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -18,6 +21,7 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>Alba Studio</string>
 <key>CFBundleDisplayName</key><string>Alba Studio</string>
 <key>CFBundleExecutable</key><string>AlbaStudio</string>
+<key>NSAccentColorName</key><string>AccentColor</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -42,4 +46,4 @@ NSPhotoLibraryUsageDescription = "Choose photos from your library to edit in Alb
 NSCameraUsageDescription = "Receive photos from a camera connected over USB.";
 P
 codesign --force --sign - "$APP"
-echo "$PWD/$APP"
+echo "${APP:a}"

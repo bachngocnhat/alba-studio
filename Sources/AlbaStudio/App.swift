@@ -24,6 +24,7 @@ struct AlbaStudioApp: App {
             MainView()
                 .id(model.language)
                 .environment(model)
+                .modifier(ControlTint())
                 .frame(minWidth: 980, minHeight: 620)
                 .onAppear {
                     delegate.model = model

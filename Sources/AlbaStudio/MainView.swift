@@ -137,6 +137,9 @@ struct AppearanceMenu: View {
                 Label(tr("Bên trái", "On the left"), systemImage: "sidebar.left").tag(true)
                 Label(tr("Bên phải", "On the right"), systemImage: "sidebar.right").tag(false)
             }.pickerStyle(.inline)
+            Picker(tr("Dải ảnh trong app", "Photo strip in the app"), selection: $model.filmstrip) {
+                ForEach([StripPlace.bottom, .left, .right]) { Text($0.title).tag($0) }
+            }.pickerStyle(.inline)
             Picker(tr("Ngôn ngữ", "Language"), selection: $model.language) {
                 ForEach(Language.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.inline)
@@ -169,6 +172,7 @@ struct OutputMenu: View {
                 if output.displays.count < 2 { Text(tr("Cắm màn hình ngoài và tắt phản chiếu (mirror) để dùng", "Connect a second display and turn off mirroring")) }
             }
             Picker(tr("Nội dung", "Content"), selection: $output.mode) { ForEach(OutputMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.inline)
+            Picker(tr("Dải ảnh đã chụp", "Strip of shots"), selection: $output.strip) { ForEach([StripPlace.off, .left, .right]) { Text($0.title).tag($0) } }.pickerStyle(.inline)
             if output.isOn { Button(tr("Tắt trình chiếu", "Stop Showing"), systemImage: "xmark") { output.stop() } }
         } label: { Label(tr("Màn hình ngoài", "External Display"), systemImage: output.isOn ? "play.display" : "display.2") }
         .help(tr("Hiện ảnh toàn màn hình ngoài", "Show the photo full screen on another display"))
@@ -178,21 +182,26 @@ struct OutputMenu: View {
 struct CenterView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
+        let strip = model.session.photos.isEmpty || model.grid ? StripPlace.off : model.filmstrip
         VStack(spacing: 0) {
-            ZStack(alignment: .top) {
-                Color(nsColor: .underPageBackgroundColor)
-                if model.session.photos.isEmpty { EmptyState() } else if model.grid { GridView() } else { Viewer() }
-                if let t = model.toast {
-                    Text(t).padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
-                        .padding(12)
-                        .onTapGesture { model.toast = nil }
+            HStack(spacing: 0) {
+                if strip == .left { SideFilmstrip(); Divider() }
+                ZStack(alignment: .top) {
+                    Color(nsColor: .underPageBackgroundColor)
+                    if model.session.photos.isEmpty { EmptyState() } else if model.grid { GridView() } else { Viewer() }
+                    if let t = model.toast {
+                        Text(t).padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
+                            .padding(12)
+                            .onTapGesture { model.toast = nil }
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                if strip == .right { Divider(); SideFilmstrip() }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            if !model.session.photos.isEmpty && !model.grid { Divider(); Filmstrip() }
+            if strip == .bottom { Divider(); Filmstrip() }
             Divider()
             StatusBar()
         }
@@ -343,7 +352,7 @@ struct StatusBar: View {
                     if let v = p.info.focalLength { Text(String(format: "%gmm", v)) }
                 }.monospacedDigit().foregroundStyle(.secondary)
                 if p.needsLevelReview {
-                    Button(tr("Xem lại cân ngang", "Check horizon"), systemImage: "level") { model.tool = .crop }.buttonStyle(.link)
+                    Button(tr("Xem lại cân ngang", "Check horizon"), systemImage: "level") { model.tool = .crop }.buttonStyle(.plain).foregroundStyle(Brand.selected).underline()
                 }
             }
             Spacer()
