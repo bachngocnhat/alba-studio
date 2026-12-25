@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { model?.importFiles(urls) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { model.map(QuitGuard.mayQuit) ?? true } ? .terminateNow : .terminateCancel
+    }
     func applicationWillTerminate(_ notification: Notification) { MainActor.assumeIsolated { model?.save() } }
 }
 
@@ -26,6 +29,7 @@ struct AlbaStudioApp: App {
                 .environment(model)
                 .modifier(ControlTint())
                 .frame(minWidth: 980, minHeight: 620)
+                .background(CloseButtonGuard())
                 .onAppear {
                     delegate.model = model
                     model.start()

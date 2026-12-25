@@ -204,6 +204,7 @@ final class AppModel {
         focus = session.photos.last?.id
         selection = focus.map { [$0] } ?? []
         save()
+        mark = SessionMark(session)
     }
 
     private func localizePatterns() {
@@ -344,12 +345,39 @@ final class AppModel {
         }
     }
 
-    func save() {
+    @discardableResult func save() -> Bool {
         flush()
         do {
             try saveQueue.sync { try session.save() }
             if ProcessInfo.processInfo.environment["ALBA_HOME"] == nil { UserDefaults.standard.set(session.folder, forKey: "lastSession") }
-        } catch { say(tr("Không lưu được phiên chụp: \(error.localizedDescription)", "Could not save the session: \(error.localizedDescription)")) }
+            return true
+        } catch {
+            say(tr("Không lưu được phiên chụp: \(error.localizedDescription)", "Could not save the session: \(error.localizedDescription)"))
+            return false
+        }
+    }
+
+    @ObservationIgnored private lazy var mark = SessionMark(session)
+
+    var hasChanges: Bool {
+        flush()
+        return SessionMark(session) != mark
+    }
+
+    func quitQuestion() -> QuitQuestion? {
+        let changed = hasChanges, saved = save()
+        if !saved && changed {
+            return QuitQuestion(text: tr("Không lưu được phiên này. Đóng app bây giờ sẽ mất các thay đổi.", "This session could not be saved. Quitting now loses your changes."), urgent: true)
+        }
+        if export.running {
+            return QuitQuestion(text: tr("Đang xuất ảnh, đã xong \(export.done)/\(export.total). Đóng app sẽ dừng việc xuất.", "Exporting photos, \(export.done) of \(export.total) done. Quitting stops the export."), urgent: true)
+        }
+        if session.photos.contains(where: { $0.backup == .pending }) {
+            return QuitQuestion(text: tr("Đang chép ảnh sang thư mục sao lưu. Đóng app bây giờ thì có ảnh chưa được sao lưu.", "Photos are still being copied to the backup folder. If you quit now, some will not be backed up."), urgent: true)
+        }
+        guard changed else { return nil }
+        return QuitQuestion(text: tr("Các thay đổi trong “\(session.name)” đã được lưu. Lần mở sau, app bắt đầu bằng phiên trống. Muốn làm tiếp, hãy chọn phiên này trong mục “Mở lại phiên trước”.",
+                                     "Your changes in “\(session.name)” are saved. Next time the app starts with an empty session. To continue, choose this one under “Reopen a Previous Session”."), urgent: false)
     }
 
     private func saveInBackground() {
@@ -950,6 +978,7 @@ final class AppModel {
         save()
         watch(nil)
         session = s
+        mark = SessionMark(s)
         localizePatterns()
         reloadSavedSessions()
         thumbnails = [:]

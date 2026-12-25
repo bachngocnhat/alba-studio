@@ -7,6 +7,10 @@ enum SelfCheck {
     static func runIfRequested(_ model: AppModel) {
         let env = ProcessInfo.processInfo.environment
         guard let out = env["ALBA_CHECK_OUT"], let samples = env["ALBA_CHECK_SAMPLES"], env["ALBA_HOME"] != nil else { return }
+        if env["ALBA_CHECK_ONLY"] == "quit" {
+            Task { await onlyQuitting(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         Task { await run(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
     }
 
@@ -104,6 +108,54 @@ enum SelfCheck {
             guard gaps.count > 3 else { print("  part \(part): too few frames \(f.count)"); continue }
             print(String(format: "  part %d: %.0f fps, first %.0f ms, gap median %.1f p95 %.1f max %.1f, lag median %.1f p95 %.1f max %.1f", part, Double(f.count) / (b - a), (f[0].shown - a) * 1000, gaps[gaps.count / 2], gaps[gaps.count * 95 / 100], gaps.last!, lag[lag.count / 2], lag[lag.count * 95 / 100], lag.last!))
         }
+    }
+
+    private static func quitting(_ m: AppModel, _ window: NSWindow?, _ out: URL) async {
+        expect("no question without changes", m.quitQuestion() == nil)
+        if let id = m.session.photos.first?.id, let window {
+            m.select(id)
+            m.edit("quit") { $0.manual.contrast += 7 }
+            expect("question after an edit", m.quitQuestion()?.urgent == false)
+            m.undo()
+            expect("no question after undo", m.quitQuestion() == nil)
+            m.redo()
+            for (name, close) in [("quit", { NSApp.terminate(nil) }), ("close button", { window.performClose(nil) })] as [(String, () -> Void)] {
+                var asked = false
+                let answer = Timer(timeInterval: 0.6, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        asked = NSApp.modalWindow != nil
+                        shot(NSApp.modalWindow, out.appendingPathComponent("23-\(name).png"))
+                        NSApp.stopModal(withCode: .alertSecondButtonReturn)
+                    }
+                }
+                RunLoop.main.add(answer, forMode: .common)
+                close()
+                expect("\(name) asks, cancel keeps the window", asked && window.isVisible)
+                answer.invalidate()
+            }
+            m.undo()
+        }
+    }
+
+    private static func onlyQuitting(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let window = NSApp.windows.first { $0.canBecomeMain }
+        expect("window found", window != nil)
+        expect("no question for an empty session", m.quitQuestion() == nil)
+        let files = (try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []
+        m.importFiles(Array(files.filter(ImageLoader.isImage).prefix(2)))
+        await until("photos added") { !m.session.photos.isEmpty && m.session.photos.allSatisfy { $0.analysis != nil } }
+        expect("question after adding photos", m.quitQuestion()?.urgent == false)
+        m.openSession(m.session.folderURL)
+        await quitting(m, window, out)
+        m.edit("english") { $0.manual.contrast += 3 }
+        m.language = .english
+        print("     " + (m.quitQuestion()?.text ?? "none"))
+        m.undo()
+        print("DONE")
+        fflush(stdout)
+        NSApp.terminate(nil)
+        print("FAIL app did not quit without changes")
     }
 
     private static func run(_ m: AppModel, _ out: URL, _ samples: URL) async {
@@ -519,8 +571,11 @@ enum SelfCheck {
             expect("older session opens, \(count ?? -1) photos", count != nil && m.session.photos.count == count && m.session.folder == old)
             await snap("11-older-session")
         }
+        await quitting(m, window, out)
         print("DONE")
+        fflush(stdout)
         NSApp.terminate(nil)
+        print("FAIL app did not quit without changes")
     }
 }
 #endif
