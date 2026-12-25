@@ -158,7 +158,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var presetReplacesAuto = false
     public var manual = Adjustments()
     public var blur = 0.0
-    public var levelMode: LevelMode = .auto
+    public var levelMode: LevelMode = .off
     public var manualAngle = 0.0
     public var crop = CropSettings()
     public var frame = FrameSettings()

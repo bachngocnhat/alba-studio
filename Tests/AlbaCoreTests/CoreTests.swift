@@ -238,6 +238,7 @@ final class CoreTests: XCTestCase {
             XCTAssertTrue(h.confident)
             var s = EditSettings()
             s.autoEnabled = false
+            s.levelMode = .auto
             var a = PhotoAnalysis()
             a.detectedAngle = h.angle
             a.levelConfident = true

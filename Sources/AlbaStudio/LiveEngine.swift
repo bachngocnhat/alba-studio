@@ -10,9 +10,12 @@ struct LiveFrame {
     var request: RenderRequest
     var baseSize: CGFloat
     var original = false
+    var compare = CompareMode.off
+    var split: CGFloat = 0.5
     var clipping = false
     var fast = false
     var actualSize = false
+    var zoom: CGFloat = 1
     var center = CGPoint(x: 0.5, y: 0.5)
     var born = CACurrentMediaTime()
 }
@@ -198,6 +201,39 @@ final class LiveEngine {
     #endif
 
     private func compose(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ inset: CGFloat, _ target: LiveChannel, _ report: inout LiveReport) -> CIImage {
+        if target == .main && frame.original && frame.actualSize {
+            var before = frame
+            before.request = frame.request.untouched
+            before.original = false
+            before.clipping = false
+            return single(before, base, renderer.develop(base, before.request, fast: frame.fast), size, inset, target, &report)
+        }
+        guard target == .main, frame.compare != .off, !frame.original else { return single(frame, base, developed, size, inset, target, &report) }
+        var before = frame
+        before.request = frame.request.untouched
+        before.clipping = false
+        var other = report
+        if frame.compare == .split {
+            let plain = renderer.develop(base, before.request, fast: frame.fast)
+            let old = single(before, base, plain, size, inset, target, &other)
+            let new = single(frame, base, developed, size, inset, target, &report)
+            report.sharp = report.sharp && other.sharp
+            let x = CompareLayout.line(report.imageRect, in: size, at: frame.split)
+            return old.cropped(to: CGRect(x: 0, y: 0, width: x, height: size.height))
+                .composited(over: new.cropped(to: CGRect(x: x, y: 0, width: size.width - x, height: size.height)))
+        }
+        let pane = CompareLayout.pane(size), shift = size.width - pane.width
+        before.original = !frame.actualSize
+        let plain = before.original ? base : renderer.develop(base, before.request, fast: frame.fast)
+        let area = CGRect(origin: .zero, size: pane)
+        let old = single(before, base, plain, pane, inset, target, &other).cropped(to: area)
+        let new = single(frame, base, developed, pane, inset, target, &report).cropped(to: area)
+        report.sharp = report.sharp && other.sharp
+        report.imageRect = report.imageRect.offsetBy(dx: shift, dy: 0)
+        return old.composited(over: new.transformed(by: CGAffineTransform(translationX: shift, y: 0)))
+    }
+
+    private func single(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ inset: CGFloat, _ target: LiveChannel, _ report: inout LiveReport) -> CIImage {
         if frame.actualSize && target == .main { return zoomed(frame, base, developed, size, &report) }
         let image = finish(frame, base, developed, target)
         let k = max(min((size.width - inset * 2) / image.extent.width, (size.height - inset * 2) / image.extent.height), 0.01)
@@ -217,33 +253,34 @@ final class LiveEngine {
 
     private func zoomed(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ report: inout LiveReport) -> CIImage {
         guard let source = fullImage(frame.url) else { return finish(frame, base, developed, .main) }
-        let fullSize = source.extent.size
+        let fullSize = source.extent.size, z = frame.zoom
         let g = frame.request.geometry(for: fullSize)
         let picture = frame.original ? fullSize : CGSize(width: g.size.width.rounded(.down), height: g.size.height.rounded(.down))
         let place = frame.original ? (canvas: fullSize, origin: CGPoint.zero) : renderer.placement(picture, frame.request)
         func start(_ content: CGFloat, _ view: CGFloat, _ c: CGFloat) -> CGFloat {
-            content <= view ? ((content - view) / 2).rounded() : min(max(content * c - view / 2, 0), content - view).rounded()
+            (content <= view ? ((content - view) / 2 * z).rounded() : min(max(content * c - view / 2, 0), content - view) * z).rounded() / z
         }
-        let view = CGRect(x: start(place.canvas.width, size.width, frame.center.x), y: start(place.canvas.height, size.height, frame.center.y), width: size.width, height: size.height)
-        report.contentSize = place.canvas
-        report.imageRect = CGRect(x: -view.minX, y: -view.minY, width: place.canvas.width, height: place.canvas.height)
+        let view = CGRect(x: start(place.canvas.width, size.width / z, frame.center.x), y: start(place.canvas.height, size.height / z, frame.center.y), width: size.width / z, height: size.height / z)
+        report.contentSize = CGSize(width: place.canvas.width * z, height: place.canvas.height * z)
+        report.imageRect = CGRect(x: -view.minX * z, y: -view.minY * z, width: place.canvas.width * z, height: place.canvas.height * z)
         let seen = view.offsetBy(dx: -place.origin.x, dy: -place.origin.y).intersection(CGRect(origin: .zero, size: picture))
         let bounds = CGRect(origin: .zero, size: fullSize)
-        let moved = CGAffineTransform(translationX: -view.minX, y: -view.minY)
-        if !seen.isNull {
+        let moved = CGAffineTransform(translationX: -view.minX, y: -view.minY).concatenating(CGAffineTransform(scaleX: z, y: z))
+        let enough = base.extent.width >= fullSize.width * min(z, 1) * 0.98
+        if !seen.isNull && !enough {
             let need = (frame.original ? seen : seen.applying(g.transform.inverted())).insetBy(dx: -max(fullSize.width, fullSize.height) * 0.012, dy: -max(fullSize.width, fullSize.height) * 0.012).intersection(bounds)
             lock.lock()
             let ready = region.flatMap { $0.url == frame.url && $0.rect.contains(need) ? $0.image : nil }
             lock.unlock()
             if let ready {
                 let sharp = frame.original ? ready : renderer.develop(ready, frame.request, size: fullSize, fast: frame.fast)
-                return finish(frame, ready, sharp, .main).transformed(by: moved)
+                return finish(frame, ready, sharp, .main).transformed(by: moved, highQualityDownsample: z < 1)
             }
             loadRegion(source, frame.url, need.insetBy(dx: -size.width * 0.35, dy: -size.height * 0.35).intersection(bounds).integral)
         }
-        report.sharp = false
+        report.sharp = enough || seen.isNull
         let soft = finish(frame, base, developed, .main)
-        return soft.transformed(by: CGAffineTransform(scaleX: place.canvas.width / soft.extent.width, y: place.canvas.height / soft.extent.height).concatenating(moved))
+        return soft.transformed(by: CGAffineTransform(scaleX: place.canvas.width / soft.extent.width, y: place.canvas.height / soft.extent.height).concatenating(moved), highQualityDownsample: z < 1)
     }
 
     private func loadRegion(_ source: CIImage, _ url: URL, _ rect: CGRect) {
@@ -301,6 +338,8 @@ final class PhotoCanvas: NSView {
     private let channel: LiveChannel
     private let inset: CGFloat
     private let grid = CAShapeLayer()
+    private let divider = CAShapeLayer()
+    private var movingSplit = false
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
     private(set) var imageRect = CGRect.zero
     private(set) var contentSize = CGSize.zero
@@ -308,6 +347,9 @@ final class PhotoCanvas: NSView {
     private var dragStart: NSPoint?
     var showGrid = false { didSet { updateGrid() } }
     var panning = false { didSet { if !panning { center = CGPoint(x: 0.5, y: 0.5) } } }
+    var compare = CompareMode.off { didSet { if compare != oldValue { updateDivider() } } }
+    var split: CGFloat = 0.5 { didSet { if split != oldValue { updateDivider() } } }
+    var onSplit: ((CGFloat, Bool) -> Void)?
     var onPan: ((CGPoint) -> Void)?
     var onDrag: ((CGSize, Bool) -> Void)?
 
@@ -324,6 +366,14 @@ final class PhotoCanvas: NSView {
         grid.shadowRadius = 0.5
         grid.shadowOffset = .zero
         layer?.addSublayer(grid)
+        divider.fillColor = NSColor.white.cgColor
+        divider.strokeColor = NSColor.white.cgColor
+        divider.lineWidth = 1.5
+        divider.shadowOpacity = 0.5
+        divider.shadowRadius = 2
+        divider.shadowOffset = .zero
+        divider.isHidden = true
+        layer?.addSublayer(divider)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -373,6 +423,42 @@ final class PhotoCanvas: NSView {
         guard r.imageRect != imageRect else { return }
         imageRect = r.imageRect
         updateGrid()
+        updateDivider()
+    }
+
+    private var dividerX: CGFloat { CompareLayout.line(imageRect, in: metal.drawableSize, at: split) / scale }
+
+    private func nearDivider(_ event: NSEvent) -> Bool {
+        compare == .split && abs(convert(event.locationInWindow, from: nil).x - dividerX) < 14
+    }
+
+    private func updateDivider() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        divider.isHidden = compare != .split || imageRect.isEmpty
+        window?.invalidateCursorRects(for: self)
+        guard !divider.isHidden else { return }
+        let v = CompareLayout.visible(imageRect, in: metal.drawableSize)
+        guard !v.isNull else { return }
+        let x = dividerX, y = v.midY / scale
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: x, y: v.minY / scale))
+        p.addLine(to: CGPoint(x: x, y: v.maxY / scale))
+        p.addEllipse(in: CGRect(x: x - 7, y: y - 7, width: 14, height: 14))
+        divider.contentsScale = scale
+        divider.path = p
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if compare == .split { addCursorRect(NSRect(x: dividerX - 14, y: 0, width: 28, height: bounds.height), cursor: .resizeLeftRight) }
+    }
+
+    private func moveSplit(_ event: NSEvent, ended: Bool) {
+        let v = CompareLayout.visible(imageRect, in: metal.drawableSize)
+        guard !v.isNull, v.width > 1 else { return }
+        onSplit?(min(max((convert(event.locationInWindow, from: nil).x * scale - v.minX) / v.width, 0), 1), ended)
     }
 
     private func updateGrid() {
@@ -399,25 +485,61 @@ final class PhotoCanvas: NSView {
             let edge = view / 2 / content
             return min(max(c - d * scale / content, edge), 1 - edge)
         }
-        center = CGPoint(x: move(center.x, dx, contentSize.width, metal.drawableSize.width), y: move(center.y, dy, contentSize.height, metal.drawableSize.height))
+        let width = compare == .side ? CompareLayout.pane(metal.drawableSize).width : metal.drawableSize.width
+        center = CGPoint(x: move(center.x, dx, contentSize.width, width), y: move(center.y, dy, contentSize.height, metal.drawableSize.height))
         onPan?(center)
     }
 
+    var onZoom: ((CGFloat, CGPoint) -> Void)?
+    var onSmartZoom: (() -> Void)?
+    var insetPixels: CGFloat { inset * scale }
+    var viewPixels: CGSize { compare == .side ? CompareLayout.pane(metal.drawableSize) : metal.drawableSize }
+    func setCenter(_ c: CGPoint) { center = c }
+
+    private func zoom(_ factor: CGFloat, _ event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil), shift = metal.drawableSize.width - viewPixels.width
+        let x = p.x * scale
+        onZoom?(factor, CGPoint(x: shift > 0 && x >= shift ? x - shift : x, y: p.y * scale))
+    }
+
+    override func magnify(with event: NSEvent) { zoom(max(1 + event.magnification, 0.2), event) }
+
+    override func smartMagnify(with event: NSEvent) { onSmartZoom?() }
+
     override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) {
+            let precise = event.hasPreciseScrollingDeltas
+            let d = event.scrollingDeltaY * (!precise && event.isDirectionInvertedFromDevice ? -1 : 1)
+            if d != 0 { zoom(exp(min(max(d * (precise ? 0.006 : 0.12), -0.5), 0.5)), event) }
+            return
+        }
         guard panning else { return super.scrollWheel(with: event) }
         let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
         pan(event.scrollingDeltaX * k, -event.scrollingDeltaY * k)
     }
 
-    override func mouseDown(with event: NSEvent) { dragStart = event.locationInWindow }
+    override func mouseDown(with event: NSEvent) {
+        movingSplit = nearDivider(event)
+        if movingSplit {
+            if event.clickCount == 2 { onSplit?(0.5, true) }
+            return
+        }
+        dragStart = event.locationInWindow
+    }
 
     override func mouseDragged(with event: NSEvent) {
+        if movingSplit { return moveSplit(event, ended: false) }
         if panning { return pan(event.deltaX, -event.deltaY) }
         guard let s = dragStart else { return }
         onDrag?(CGSize(width: event.locationInWindow.x - s.x, height: event.locationInWindow.y - s.y), false)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if movingSplit {
+            movingSplit = false
+            if event.clickCount < 2 { onSplit?(split, true) }
+            return
+        }
         dragStart = nil
         if !panning { onDrag?(.zero, true) }
     }

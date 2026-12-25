@@ -56,7 +56,12 @@ struct AlbaStudioApp: App {
                 Button(tr("Ảnh sau", "Next Photo")) { model.step(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Divider()
                 Button(tr("Phóng 100%", "Zoom to 100%")) { model.actualSize.toggle() }.keyboardShortcut("1")
+                Button(tr("Phóng to", "Zoom In")) { model.zoomStep(1) }.keyboardShortcut("=")
+                Button(tr("Thu nhỏ", "Zoom Out")) { model.zoomStep(-1) }.keyboardShortcut("-")
+                Button(tr("Vừa khung", "Fit")) { model.actualSize = false }.keyboardShortcut("0")
                 Button(tr("Xem ảnh gốc", "Show Original")) { model.showOriginal.toggle() }.keyboardShortcut("b")
+                Button(tr("Chia đôi trước/sau", "Split Before/After")) { model.toggleCompare(.split) }.keyboardShortcut("\\")
+                Button(tr("Trước/sau cạnh nhau", "Before/After Side by Side")) { model.toggleCompare(.side) }.keyboardShortcut("\\", modifiers: [.command, .shift])
                 Button(tr("Cảnh báo cháy/thiếu sáng", "Clipping Warning")) { model.showClipping.toggle() }.keyboardShortcut("j")
             }
         }

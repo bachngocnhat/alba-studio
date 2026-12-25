@@ -85,11 +85,37 @@ final class AppModel {
     var editingDefaults = false { didSet { flush(); syncLive() } }
     var tool: Tool = .camera
     var grid = false
-    var showOriginal = false { didSet { refresh() } }
+    var showOriginal = false {
+        didSet {
+            canvas.compare = showOriginal ? .off : compare
+            refresh()
+        }
+    }
+    var holdOriginal = false {
+        didSet {
+            guard holdOriginal != oldValue else { return }
+            canvas.compare = holdOriginal || showOriginal ? .off : compare
+            draw(fast: false)
+        }
+    }
+    var compare = CompareMode.off {
+        didSet {
+            canvas.compare = showOriginal ? .off : compare
+            refresh()
+        }
+    }
+    @ObservationIgnored private let holdKey = HoldKey()
     var showClipping = false { didSet { refresh() } }
+    private(set) var zoomScale: CGFloat = 1
+    @ObservationIgnored private var zooming = false
+    @ObservationIgnored private var zoomTask: Task<Void, Never>?
+    private(set) var presetSteps = 0
     var actualSize = false {
         didSet {
-            viewCenter = CGPoint(x: 0.5, y: 0.5)
+            if !zooming || !actualSize {
+                zoomScale = 1
+                viewCenter = CGPoint(x: 0.5, y: 0.5)
+            }
             canvas.panning = actualSize
             refresh()
         }
@@ -171,9 +197,7 @@ final class AppModel {
         panelOnLeft = d.bool(forKey: "panelOnLeft")
         if let data = d.data(forKey: "exportOptions"), let o = try? JSONDecoder().decode(ExportOptions.self, from: data) { exportOptions = o }
         let last = root == nil ? d.string(forKey: "lastSession") : nil
-        if let last, let s = try? Session.load(URL(fileURLWithPath: last)) { session = s } else {
-            session = Self.makeSession(named: Self.defaultName, in: library)
-        }
+        session = Self.startingSession(after: last.flatMap { try? Session.load(URL(fileURLWithPath: $0)) }, in: library)
         presets = presetStore.all
         frames = frameStore.templates
         localizePatterns()
@@ -191,6 +215,16 @@ final class AppModel {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         return tr("Phiên ", "Session ") + f.string(from: Date())
+    }
+
+    static func startingSession(after last: Session?, in library: URL) -> Session {
+        var s = last.flatMap { $0.photos.isEmpty && $0.shots == 0 && $0.name.hasPrefix(defaultName) ? $0 : nil } ?? makeSession(named: defaultName, in: library)
+        s.defaults = EditSettings()
+        if let last {
+            s.backupFolder = last.backupFolder
+            s.namePattern = last.namePattern
+        }
+        return s
     }
 
     static func makeSession(named name: String, in library: URL) -> Session {
@@ -225,6 +259,28 @@ final class AppModel {
             self?.viewCenter = $0
             self?.draw(fast: true)
         }
+        canvas.onSplit = { [weak self] v, ended in
+            self?.canvas.split = v
+            self?.draw(fast: !ended)
+        }
+        holdKey.start { [weak self] on in
+            guard let self, !on || (!grid && hasFrame) else { return }
+            holdOriginal = on
+        } press: { [weak self] key, onSlider in
+            guard let self, !showExport, !showSession else { return false }
+            switch key {
+            case 126, 125:
+                guard tool == .preset else { return false }
+                stepPreset(key == 125 ? 1 : -1)
+            case 123, 124:
+                guard !onSlider, !session.photos.isEmpty else { return false }
+                step(key == 124 ? 1 : -1)
+            default: return false
+            }
+            return true
+        }
+        canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1) }
+        canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
         canvas.onAttach = { [weak self] in self?.draw(fast: false) }
         reloadSavedSessions()
@@ -346,7 +402,7 @@ final class AppModel {
 
     private func frame(_ p: Photo, fast: Bool) -> LiveFrame {
         LiveFrame(photo: p.id, url: p.url, request: request(pending[p.id] ?? p.settings, p.analysis), baseSize: previewSize,
-                  original: showOriginal, clipping: showClipping, fast: fast, actualSize: actualSize, center: viewCenter)
+                  original: showOriginal || holdOriginal, compare: compare, split: canvas.split, clipping: showClipping, fast: fast, actualSize: actualSize, zoom: zoomScale, center: viewCenter)
     }
 
     private func draw(fast: Bool) {
@@ -389,6 +445,7 @@ final class AppModel {
         guard output.isOn, output.mode == .latest, let last = session.photos.last, last.id != focus else { return }
         var f = frame(last, fast: false)
         f.original = false
+        f.compare = .off
         f.clipping = false
         f.actualSize = false
         engine.submit(f, to: .output)
@@ -570,6 +627,78 @@ final class AppModel {
         refresh()
     }
 
+    var presetGroups: [(String, [Preset])] {
+        var out: [(String, [Preset])] = []
+        for p in presets {
+            if let i = out.firstIndex(where: { $0.0 == p.groupTitle }) { out[i].1.append(p) } else { out.append((p.groupTitle, [p])) }
+        }
+        return out
+    }
+
+    func choosePreset(_ id: String?) { edit("preset") { $0.presetID = id; $0.presetAmount = 1 } }
+
+    func stepPreset(_ delta: Int) {
+        let ids: [String?] = [nil] + presetGroups.flatMap(\.1).map(\.id)
+        let i = (ids.firstIndex(of: settings.presetID) ?? 0) + delta
+        guard ids.indices.contains(i) else { return }
+        choosePreset(ids[i])
+        presetSteps += 1
+    }
+
+    private var fullCanvas: CGSize? {
+        guard let p = photo, p.info.width > 0, p.info.height > 0 else { return nil }
+        let r = request(live.settings, p.analysis)
+        return pipeline.renderer.placement(r.geometry(for: CGSize(width: p.info.width, height: p.info.height)).size, r).canvas
+    }
+
+    private var fitScale: CGFloat? {
+        guard let full = fullCanvas else { return nil }
+        let v = canvas.viewPixels, i = canvas.insetPixels * 2
+        return max(min((v.width - i) / full.width, (v.height - i) / full.height), 0.01)
+    }
+
+    func zoom(by factor: CGFloat, at point: CGPoint? = nil) {
+        guard let fit = fitScale else { return }
+        zoom(to: (actualSize ? zoomScale : fit) * factor, at: point)
+    }
+
+    func zoomStep(_ direction: Int) {
+        guard let fit = fitScale else { return }
+        let now = actualSize ? zoomScale : fit, stops: [CGFloat] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
+        zoom(to: direction > 0 ? stops.first { $0 > now * 1.01 } ?? now : stops.last { $0 < now * 0.99 } ?? fit)
+    }
+
+    private func zoom(to wanted: CGFloat, at point: CGPoint? = nil) {
+        guard hasFrame, !grid, let full = fullCanvas, let fit = fitScale else { return }
+        let now = actualSize ? zoomScale : fit, next = min(wanted, max(4, fit))
+        guard next > fit * 1.001 else {
+            if actualSize { actualSize = false }
+            return
+        }
+        let view = canvas.viewPixels, p = point ?? CGPoint(x: view.width / 2, y: view.height / 2)
+        func moved(_ size: CGFloat, _ view: CGFloat, _ c: CGFloat, _ p: CGFloat) -> CGFloat {
+            let old = size * now, new = size * next
+            let start = old <= view ? (view - old) / 2 : -min(max(old * c - view / 2, 0), old - view)
+            guard new > view else { return 0.5 }
+            let u = min(max((p - start) / old, 0), 1), edge = view / 2 / new
+            return min(max((view / 2 - p + u * new) / new, edge), 1 - edge)
+        }
+        viewCenter = CGPoint(x: moved(full.width, view.width, viewCenter.x, p.x), y: moved(full.height, view.height, viewCenter.y, p.y))
+        zoomScale = next
+        if !actualSize {
+            zooming = true
+            actualSize = true
+            zooming = false
+        }
+        canvas.setCenter(viewCenter)
+        draw(fast: true)
+        zoomTask?.cancel()
+        zoomTask = Task {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            if !Task.isCancelled { draw(fast: false) }
+        }
+    }
+
     func step(_ delta: Int) {
         guard let i = focus.flatMap(index), session.photos.indices.contains(i + delta) else { return }
         select(session.photos[i + delta].id)
@@ -634,6 +763,13 @@ final class AppModel {
         settle()
     }
 
+    func autoValue(_ key: WritableKeyPath<Adjustments, Double>) -> Double {
+        let s = live.settings
+        guard !usesDefaults, s.autoEnabled, let auto = photo?.analysis?.auto else { return 0 }
+        if s.presetReplacesAuto, let p = presets.first(where: { $0.id == s.presetID }), p.adjustments.scaled(s.presetAmount)[keyPath: key] != 0 { return 0 }
+        return auto[keyPath: key]
+    }
+
     func binding<T>(_ path: WritableKeyPath<EditSettings, T>) -> Binding<T> {
         Binding(get: { self.settings[keyPath: path] }, set: { v in self.edit("\(path)") { $0[keyPath: path] = v } })
     }
@@ -672,6 +808,12 @@ final class AppModel {
         flush()
     }
 
+    func toggleCompare(_ mode: CompareMode) {
+        if showOriginal { showOriginal = false }
+        grid = false
+        compare = compare == mode ? .off : mode
+    }
+
     func resetEdits() {
         edit("reset\(Date())") { $0 = EditSettings() }
         flush()
@@ -681,7 +823,7 @@ final class AppModel {
 
     private func forNew(_ settings: EditSettings) -> EditSettings {
         var s = settings
-        if s.levelMode == .manual { s.levelMode = .auto; s.manualAngle = 0 }
+        if s.levelMode == .manual { s.levelMode = .off; s.manualAngle = 0 }
         s.crop.offsetX = 0
         s.crop.offsetY = 0
         return s

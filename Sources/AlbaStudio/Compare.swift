@@ -1,0 +1,134 @@
+import AlbaCore
+import AppKit
+import SwiftUI
+
+enum CompareMode: String { case off, split, side }
+
+enum CompareLayout {
+    static let gap: CGFloat = 12
+
+    static func visible(_ image: CGRect, in size: CGSize) -> CGRect { image.intersection(CGRect(origin: .zero, size: size)) }
+
+    static func line(_ image: CGRect, in size: CGSize, at split: CGFloat) -> CGFloat {
+        let v = visible(image, in: size)
+        return v.isNull ? size.width / 2 : (v.minX + v.width * split).rounded()
+    }
+
+    static func pane(_ size: CGSize) -> CGSize { CGSize(width: max(((size.width - gap) / 2).rounded(.down), 1), height: size.height) }
+}
+
+extension RenderRequest {
+    var untouched: RenderRequest {
+        var r = self
+        r.settings.autoEnabled = false
+        r.settings.presetID = nil
+        r.settings.manual = Adjustments()
+        r.settings.blur = 0
+        r.preset = nil
+        r.lut = nil
+        return r
+    }
+}
+
+@MainActor
+final class HoldKey {
+    private var monitor: Any?
+    private var observer: NSObjectProtocol?
+
+    func start(_ change: @escaping @MainActor (Bool) -> Void, press: @escaping @MainActor (UInt16, Bool) -> Bool) {
+        guard monitor == nil else { return }
+        var down = false
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
+            if e.type == .keyDown, (123...126).contains(e.keyCode) {
+                let first = e.window?.firstResponder
+                guard e.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]), e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(first is NSTextView) else { return e }
+                return MainActor.assumeIsolated { press(e.keyCode, first is NSSlider) } ? nil : e
+            }
+            guard e.charactersIgnoringModifiers == "\\" else { return e }
+            if e.type == .keyUp {
+                guard down else { return e }
+                down = false
+                MainActor.assumeIsolated { change(false) }
+                return nil
+            }
+            guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]), !(e.window?.firstResponder is NSTextView), e.window?.attachedSheet == nil, e.window?.isSheet != true else { return e }
+            if !down {
+                down = true
+                MainActor.assumeIsolated { change(true) }
+            }
+            return nil
+        }
+        observer = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+            down = false
+            MainActor.assumeIsolated { change(false) }
+        }
+    }
+}
+
+struct CompareBar: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        HStack(spacing: 2) {
+            if model.actualSize {
+                Button { model.actualSize = false } label: {
+                    Text("\(Int((model.zoomScale * 100).rounded()))%").monospacedDigit().modifier(CompareCell(on: false))
+                }
+                .buttonStyle(.plain)
+                .help(tr("Đang phóng to. Bấm để về vừa khung (⌘0)", "Zoomed in. Click to fit the photo (⌘0)"))
+                Divider().frame(height: 16)
+            }
+            Image(systemName: model.holdOriginal ? "eye.fill" : "eye")
+            .modifier(CompareCell(on: model.holdOriginal))
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in model.holdOriginal = true }
+                .onEnded { _ in model.holdOriginal = false })
+            .help(tr("Giữ chuột hoặc giữ phím \\ để xem ảnh gốc, thả ra để trở lại", "Hold the mouse or the \\ key to see the original, release to return"))
+            .accessibilityElement()
+            .accessibilityLabel(tr("Giữ xem ảnh gốc", "Hold for original"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.showOriginal.toggle() }
+            Divider().frame(height: 16)
+            mode(.split, "square.lefthalf.filled", tr("Chia đôi trước/sau, kéo vạch để so (⌘\\)", "Split before/after, drag the line to compare (⌘\\)"))
+            mode(.side, "rectangle.split.2x1", tr("Hai ảnh cạnh nhau (⇧⌘\\)", "Side by side (⇧⌘\\)"))
+        }
+        .font(.callout)
+        .padding(3)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
+    }
+
+    private func mode(_ m: CompareMode, _ icon: String, _ help: String) -> some View {
+        let on = model.compare == m
+        return Button { model.toggleCompare(m) } label: { Image(systemName: icon).modifier(CompareCell(on: on)) }
+            .buttonStyle(.plain).help(help).accessibilityLabel(help).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+private struct CompareCell: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, 8).frame(height: 24)
+            .foregroundStyle(on ? Color.white : .primary)
+            .background(on ? Color(nsColor: Brand.segment) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+    }
+}
+
+struct CompareLabels: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let original = model.holdOriginal || model.showOriginal
+        HStack {
+            if original || model.compare != .off { tag(tr("Ảnh gốc", "Original")) }
+            Spacer()
+            if !original && model.compare != .off { tag(tr("Đã chỉnh", "Edited")) }
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
+    }
+    private func tag(_ text: String) -> some View {
+        Text(text).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+    }
+}

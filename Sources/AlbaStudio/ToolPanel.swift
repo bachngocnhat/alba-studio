@@ -38,6 +38,7 @@ struct ToolPanel: View {
                 LiveHistogram().frame(height: 84).padding(12)
             }
             if ![.camera, .info].contains(model.tool) { TargetBar().padding(.horizontal, 12).padding(.top, 0).padding(.bottom, 10); Divider() }
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     switch model.tool {
@@ -52,6 +53,11 @@ struct ToolPanel: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: model.presetSteps) { _, _ in
+                let id = "preset-\(model.settings.presetID ?? "none")"
+                DispatchQueue.main.async { proxy.scrollTo(id) }
+            }
             }
             if ![.camera, .info].contains(model.tool) { Divider(); EditActions().padding(10) }
         }
@@ -153,16 +159,34 @@ struct SliderRow: View {
     }
 }
 
+struct ToneRow: View {
+    @Environment(AppModel.self) private var model
+    let title: String
+    let key: WritableKeyPath<Adjustments, Double>
+    var range: ClosedRange<Double> = -100...100
+    var format = "%+.0f"
+    var body: some View {
+        let auto = model.autoValue(key)
+        let value = min(max(auto + model.live.settings.manual[keyPath: key], range.lowerBound), range.upperBound)
+        SliderFace(title: title, value: value, range: range, reset: auto, format: format, signed: true) { v in
+            let own = v - auto
+            model.edit(title) { $0.manual[keyPath: key] = abs(own) < 0.0001 ? 0 : own }
+        }
+        .equatable()
+    }
+}
+
 struct SliderFace: View, Equatable {
     let title: String
     let value: Double
     let range: ClosedRange<Double>
     let reset: Double
     let format: String
+    var signed = false
     let set: (Double) -> Void
 
     nonisolated static func == (a: SliderFace, b: SliderFace) -> Bool {
-        a.title == b.title && a.value == b.value && a.range == b.range
+        a.title == b.title && a.value == b.value && a.range == b.range && a.reset == b.reset
     }
 
     var body: some View {
@@ -170,12 +194,12 @@ struct SliderFace: View, Equatable {
             HStack {
                 Text(title)
                 Spacer()
-                Text(value == reset && reset == 0 ? "0" : String(format: format, value)).monospacedDigit()
-                    .foregroundStyle(value == reset ? Color.secondary : Brand.text)
+                Text(abs(value) < 0.0001 && (signed || reset == 0) ? "0" : String(format: format, value)).monospacedDigit()
+                    .foregroundStyle(abs(value - reset) < 0.0001 ? Color.secondary : Brand.text)
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { set(reset) }
-            .help(tr("Bấm đúp để đặt lại", "Double-click to reset"))
+            .help(signed && reset != 0 ? tr("Bấm đúp để về giá trị Auto", "Double-click to return to the Auto value") : tr("Bấm đúp để đặt lại", "Double-click to reset"))
             AlbaSlider(title: title, value: value, range: range, set: set)
         }
         .font(.callout)
@@ -187,11 +211,18 @@ struct AutoRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(isOn: model.binding(\.autoEnabled)) { Label(tr("Tự chỉnh sáng và màu", "Auto light and color"), systemImage: "wand.and.stars") }.toggleStyle(AlbaSwitch())
-            if model.settings.autoEnabled, !model.usesDefaults, let a = model.photo?.analysis?.auto {
-                Text(String(format: tr("Auto: sáng %+.2f, vùng sáng %+.0f, vùng tối %+.0f, tương phản %+.0f", "Auto: exposure %+.2f, highlights %+.0f, shadows %+.0f, contrast %+.0f"), a.exposure, a.highlights, a.shadows, a.contrast))
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if model.usesDefaults { Text(tr("Mỗi ảnh mới được tính riêng.", "Calculated separately for each new photo.")).font(.caption).foregroundStyle(.secondary) }
+            Text(note).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: 32, alignment: .top)
         }
+    }
+
+    private var note: String {
+        if !model.settings.autoEnabled { return tr("Đang tắt. Các thanh bên dưới chỉ có phần bạn tự chỉnh.", "Off. The sliders below only show your own edits.") }
+        if model.usesDefaults { return tr("Mỗi ảnh mới được tính riêng, rồi cộng thêm các thanh bên dưới.", "Calculated for each new photo, then the sliders below are added.") }
+        guard let a = model.photo?.analysis?.auto else { return tr("Đang tính cho ảnh này…", "Calculating for this photo…") }
+        return String(format: tr("Auto: sáng %+.2f, vùng sáng %+.0f, vùng tối %+.0f, tương phản %+.0f", "Auto: exposure %+.2f, highlights %+.0f, shadows %+.0f, contrast %+.0f"), a.exposure, a.highlights, a.shadows, a.contrast)
     }
 }
 
@@ -199,18 +230,18 @@ struct LightPanel: View {
     var body: some View {
         AutoRow()
         Group2(title: tr("Ánh sáng", "Light")) {
-            SliderRow(title: tr("Độ sáng", "Exposure"), path: \.manual.exposure, range: -4...4, format: "%+.2f")
-            SliderRow(title: tr("Tương phản", "Contrast"), path: \.manual.contrast)
-            SliderRow(title: tr("Vùng sáng", "Highlights"), path: \.manual.highlights)
-            SliderRow(title: tr("Vùng tối", "Shadows"), path: \.manual.shadows)
-            SliderRow(title: tr("Điểm trắng", "Whites"), path: \.manual.whites)
-            SliderRow(title: tr("Điểm đen", "Blacks"), path: \.manual.blacks)
+            ToneRow(title: tr("Độ sáng", "Exposure"), key: \.exposure, range: -4...4, format: "%+.2f")
+            ToneRow(title: tr("Tương phản", "Contrast"), key: \.contrast)
+            ToneRow(title: tr("Vùng sáng", "Highlights"), key: \.highlights)
+            ToneRow(title: tr("Vùng tối", "Shadows"), key: \.shadows)
+            ToneRow(title: tr("Điểm trắng", "Whites"), key: \.whites)
+            ToneRow(title: tr("Điểm đen", "Blacks"), key: \.blacks)
         }
         Group2(title: tr("Màu", "Color")) {
-            SliderRow(title: tr("Lạnh – ấm", "Temperature"), path: \.manual.temperature)
-            SliderRow(title: tr("Xanh lá – hồng", "Tint"), path: \.manual.tint)
-            SliderRow(title: tr("Rực màu nhạt", "Vibrance"), path: \.manual.vibrance)
-            SliderRow(title: tr("Bão hòa", "Saturation"), path: \.manual.saturation)
+            ToneRow(title: tr("Lạnh – ấm", "Temperature"), key: \.temperature)
+            ToneRow(title: tr("Xanh lá – hồng", "Tint"), key: \.tint)
+            ToneRow(title: tr("Rực màu nhạt", "Vibrance"), key: \.vibrance)
+            ToneRow(title: tr("Bão hòa", "Saturation"), key: \.saturation)
         }
     }
 }
@@ -256,7 +287,7 @@ struct PresetPanel: View {
         }
         VStack(alignment: .leading, spacing: 2) {
             row(nil)
-            ForEach(groups, id: \.0) { g in
+            ForEach(model.presetGroups, id: \.0) { g in
                 let open = !closed.contains(g.0)
                 Button { if open { closed.insert(g.0) } else { closed.remove(g.0) } } label: {
                     HStack(spacing: 6) {
@@ -270,6 +301,10 @@ struct PresetPanel: View {
                 if open { ForEach(g.1) { row($0) } }
             }
         }
+        .help(tr("Dùng phím ↑ ↓ để đổi preset", "Use the ↑ ↓ keys to change presets"))
+        .onChange(of: model.presetSteps) { _, _ in
+            if let g = model.presetGroups.first(where: { $0.1.contains { $0.id == model.settings.presetID } }) { closed.remove(g.0) }
+        }
         .alert(tr("Lưu preset mới", "Save New Preset"), isPresented: $naming) {
             TextField(tr("Tên preset", "Preset name"), text: $name)
             Button(tr("Lưu", "Save")) { model.savePreset(named: name) }
@@ -282,17 +317,9 @@ struct PresetPanel: View {
         }
     }
 
-    private var groups: [(String, [Preset])] {
-        var out: [(String, [Preset])] = []
-        for p in model.presets {
-            if let i = out.firstIndex(where: { $0.0 == p.groupTitle }) { out[i].1.append(p) } else { out.append((p.groupTitle, [p])) }
-        }
-        return out
-    }
-
     private func row(_ p: Preset?) -> some View {
         let on = model.settings.presetID == p?.id
-        return Button { model.edit("preset") { $0.presetID = p?.id; $0.presetAmount = 1 } } label: {
+        return Button { model.choosePreset(p?.id) } label: {
             HStack {
                 Image(systemName: p == nil ? "circle.slash" : p?.lutFile != nil ? "cube" : "camera.filters").foregroundStyle(on ? Brand.selected : .secondary).frame(width: 18)
                 Text(p?.name ?? tr("Không dùng preset", "No preset")).lineLimit(1)
@@ -305,6 +332,7 @@ struct PresetPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .id("preset-\(p?.id ?? "none")")
         .contextMenu {
             if let p, !p.builtIn {
                 Button(tr("Đổi tên…", "Rename…")) { name = p.name; renaming = p }

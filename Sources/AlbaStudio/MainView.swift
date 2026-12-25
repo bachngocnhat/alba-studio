@@ -94,8 +94,9 @@ struct SessionMenu: View {
             Button(tr("Phiên chụp mới…", "New Session…"), systemImage: "plus") { model.showSession = true }
             Button(tr("Mở thư mục phiên", "Open Session Folder"), systemImage: "folder") { NSWorkspace.shared.open(model.session.folderURL) }
             if !model.savedSessions.isEmpty {
-                Divider()
-                ForEach(model.savedSessions.prefix(15), id: \.self) { u in Button(u.lastPathComponent) { model.openSession(u) } }
+                Section(tr("Mở lại phiên trước", "Reopen a Previous Session")) {
+                    ForEach(model.savedSessions.prefix(15), id: \.self) { u in Button(u.lastPathComponent) { model.openSession(u) } }
+                }
             }
         } label: { Label(tr("Phiên chụp", "Session"), systemImage: "folder") }
         .help(tr("Phiên chụp", "Session"))
@@ -121,7 +122,7 @@ struct ViewToggles: View {
         @Bindable var model = model
         Toggle(isOn: $model.showOriginal) { Label(tr("Ảnh gốc", "Original"), systemImage: "rectangle.righthalf.inset.filled") }.help(tr("Xem ảnh gốc (⌘B)", "Show original (⌘B)"))
         Toggle(isOn: $model.showClipping) { Label(tr("Cháy/thiếu sáng", "Clipping"), systemImage: "exclamationmark.triangle") }.help(tr("Đánh dấu vùng cháy và thiếu sáng (⌘J)", "Mark blown highlights and crushed shadows (⌘J)"))
-        Toggle(isOn: $model.actualSize) { Label("100%", systemImage: "plus.magnifyingglass") }.help(tr("Phóng 100%, kéo ảnh để di chuyển (⌘1)", "Zoom to 100%, drag to move around (⌘1)"))
+        Toggle(isOn: $model.actualSize) { Label("100%", systemImage: "plus.magnifyingglass") }.help(tr("Phóng 100% (⌘1). Giữ ⌘ và cuộn chuột để phóng to, thu nhỏ", "Zoom to 100% (⌘1). Hold ⌘ and scroll to zoom"))
     }
 }
 
@@ -246,7 +247,7 @@ struct Viewer: View {
 
     var body: some View {
         let bad = model.focus.map(model.broken.contains) ?? false
-        let cropping = model.tool == .crop && !model.showOriginal
+        let cropping = model.tool == .crop && !model.showOriginal && !model.holdOriginal
         ZStack {
             CanvasHost(model: model, grid: cropping, draggable: cropping).opacity(bad ? 0 : 1)
                 .accessibilityLabel(model.photo?.name ?? tr("Ảnh", "Photo"))
@@ -254,7 +255,11 @@ struct Viewer: View {
                 ContentUnavailableView(tr("Không đọc được \(model.photo?.name ?? "ảnh")", "Could not read \(model.photo?.name ?? "photo")"), systemImage: "photo.badge.exclamationmark", description: Text(tr("File có thể đã bị di chuyển hoặc định dạng chưa được hỗ trợ.", "The file may have moved, or its format is not supported yet.")))
             } else if !model.hasFrame { ProgressView().controlSize(.large) } else if model.actualSize && model.sharpening {
                 ProgressView().controlSize(.small).padding(8).background(.regularMaterial, in: Circle())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(12)
+            }
+            if !bad && model.hasFrame {
+                CompareLabels()
+                CompareBar().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(12)
             }
         }
     }

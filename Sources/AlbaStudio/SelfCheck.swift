@@ -168,6 +168,23 @@ enum SelfCheck {
         }
         m.tool = .light
         await snap("02-light-dark")
+        if let window {
+            func rows() -> [CGFloat] { sliders(window.contentView!).map { $0.convert($0.bounds, to: nil).minY } }
+            func values() -> [Double] { sliders(window.contentView!).map(\.doubleValue) }
+            let auto = m.photo!.analysis!.auto, on = rows()
+            expect("sliders show Auto", zip(values(), [auto.exposure, auto.contrast, auto.highlights, auto.shadows, auto.whites, auto.blacks]).allSatisfy { abs($0 - $1) < 0.01 })
+            m.edit("auto off") { $0.autoEnabled = false }
+            await snap("02-auto-off")
+            expect("sliders stay in place without Auto", rows() == on && values().allSatisfy { $0 == 0 })
+            m.editingDefaults = true
+            await wait(0.4)
+            expect("sliders stay in place for new photos", rows() == on)
+            m.editingDefaults = false
+            m.edit("auto on") { $0.autoEnabled = true }
+            await wait(0.4)
+            expect("sliders stay in place with Auto", rows() == on)
+        }
+        expect("leveling is off by default", EditSettings().levelMode == .off && m.photo?.settings.levelMode == .off)
         save(await pixels(), out.appendingPathComponent("02-canvas.png"))
         m.theme = .light
         m.tool = .preset
@@ -237,10 +254,10 @@ enum SelfCheck {
             s.doubleValue = 1.5
             s.sendAction(s.action, to: s.target)
             await wait(0.3)
-            expect("slider edits photo", abs(m.live.settings.manual.exposure - 1.5) < 0.01)
+            expect("slider edits photo", abs(m.autoValue(\.exposure) + m.live.settings.manual.exposure - 1.5) < 0.01)
             m.undo()
             await wait(0.3)
-            expect("slider follows undo", abs(s.doubleValue - m.live.settings.manual.exposure) < 0.01)
+            expect("slider follows undo", abs(s.doubleValue - m.autoValue(\.exposure) - m.live.settings.manual.exposure) < 0.01)
         } else { print("FAIL no slider") }
         m.edit("accent back") { $0.manual = untouched }
         await wait(0.4)
@@ -271,6 +288,129 @@ enum SelfCheck {
         await until("100 percent view") { m.frameCount > zoomStart && m.canvas.contentSize.width > 4000 && !m.sharpening }
         save(await pixels(), out.appendingPathComponent("08-zoom.png"))
         m.actualSize = false
+
+        if let window {
+            let fitted = await pixels()
+            func under(_ p: CGPoint) -> CGPoint { let r = m.canvas.imageRect; return CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height) }
+            let r = m.canvas.imageRect, spot = CGPoint(x: r.minX + r.width * 0.3, y: r.minY + r.height * 0.65)
+            var drift = 0.0, sizes: [CGFloat] = []
+            var target: CGPoint?
+            for _ in 0..<18 {
+                m.canvas.onZoom?(1.25, spot)
+                await wait(0.12)
+                sizes.append(m.canvas.imageRect.width)
+                if m.canvas.imageRect.width > m.canvas.viewPixels.width * 1.8, m.canvas.imageRect.height > m.canvas.viewPixels.height * 1.8 {
+                    let u = under(spot)
+                    if let target { drift = max(drift, abs(u.x - target.x) * m.canvas.imageRect.width, abs(u.y - target.y) * m.canvas.imageRect.height) }
+                    target = u
+                }
+            }
+            expect("zoom grows, stops at 400%", zip(sizes, sizes.dropFirst()).allSatisfy { $0 <= $1 + 1 } && abs(m.zoomScale - 4) < 0.001)
+            expect("zoom keeps the spot under the cursor, off by \(String(format: "%.1f", drift)) px", drift < 3)
+            await until("zoom is sharp") { !m.sharpening }
+            save(await pixels(), out.appendingPathComponent("19-zoom-400.png"))
+            m.canvas.onZoom?(0.2, spot)
+            await wait(0.6)
+            save(await pixels(), out.appendingPathComponent("19-zoom-80.png"))
+            await snap("19-zoom-ui")
+            for _ in 0..<12 { m.canvas.onZoom?(0.7, spot) }
+            expect("zooming out returns to fit", !m.actualSize)
+            let back = await pixels()
+            expect("fit looks the same again", same(back, fitted))
+            if let c = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 60, wheel2: 0, wheel3: 0) {
+                c.flags = .maskCommand
+                NSEvent(cgEvent: c).map(m.canvas.scrollWheel)
+                expect("command scroll zooms", m.actualSize)
+            }
+            m.zoomStep(1); m.zoomStep(1)
+            m.actualSize = false
+
+            func press(_ code: UInt16) async {
+                let scalar = [126: 0xF700, 125: 0xF701, 123: 0xF702, 124: 0xF703][Int(code)]!
+                let c = String(UnicodeScalar(scalar)!)
+                NSApp.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!, atStart: false)
+                await wait(0.15)
+            }
+            window.makeFirstResponder(nil)
+            let tool = m.tool, order = m.presetGroups.flatMap(\.1).map(\.id)
+            m.tool = .preset
+            m.choosePreset(nil)
+            await wait(0.3)
+            await press(126)
+            expect("up at the top stays", m.settings.presetID == nil)
+            for _ in 0..<20 { await press(125) }
+            expect("down moves through presets", m.settings.presetID == order[19])
+            await snap("20-keys-preset")
+            await press(126)
+            expect("up moves back", m.settings.presetID == order[18])
+            let here = m.focus
+            await press(123)
+            expect("left shows the previous photo", m.focus != here)
+            await press(124)
+            expect("right returns", m.focus == here)
+            m.tool = .light
+            let kept = m.settings.presetID
+            await press(125)
+            expect("arrows leave presets alone elsewhere", m.settings.presetID == kept)
+            m.tool = tool
+            m.selectAll()
+        }
+        m.edit("compare look") { $0.presetID = "fuji.chrome"; $0.manual.exposure = 0.6 }
+        await wait(0.6)
+        let edited = await pixels()
+        m.holdOriginal = true
+        let held = await pixels()
+        save(held, out.appendingPathComponent("15-hold.png"))
+        await snap("15-hold-ui")
+        m.holdOriginal = false
+        let released = await pixels()
+        expect("hold shows original", !same(held, edited))
+        expect("release restores edit", same(released, edited))
+        m.toggleCompare(.split)
+        await wait(0.4)
+        save(await pixels(), out.appendingPathComponent("16-split.png"))
+        await snap("16-split-ui")
+        if let window {
+            func key(_ type: NSEvent.EventType) {
+                NSApp.postEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: "\\", charactersIgnoringModifiers: "\\", isARepeat: false, keyCode: 42)!, atStart: false)
+            }
+            func mouse(_ type: NSEvent.EventType, _ x: CGFloat) {
+                let c = m.canvas, r = c.imageRect, k = window.backingScaleFactor
+                let p = c.convert(NSPoint(x: (r.minX + r.width * x) / k, y: r.midY / k), to: nil)
+                NSApp.postEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+            }
+            window.makeFirstResponder(nil)
+            key(.keyDown)
+            await wait(0.3)
+            expect("backslash down shows original", m.holdOriginal)
+            key(.keyUp)
+            await wait(0.3)
+            expect("backslash up restores", !m.holdOriginal)
+            mouse(.leftMouseDown, 0.5)
+            mouse(.leftMouseDragged, 0.7)
+            mouse(.leftMouseUp, 0.7)
+            await wait(0.4)
+            expect("divider follows the mouse", abs(m.canvas.split - 0.7) < 0.02)
+        }
+        m.canvas.onSplit?(0, true)
+        expect("split at left edge is all edited", same(await pixels(), edited))
+        m.canvas.onSplit?(0.25, true)
+        save(await pixels(), out.appendingPathComponent("16-split-quarter.png"))
+        m.canvas.onSplit?(0.5, true)
+        m.actualSize = true
+        await wait(0.3)
+        await until("split at 100 percent is sharp") { !m.sharpening }
+        save(await pixels(), out.appendingPathComponent("17-split-zoom.png"))
+        m.toggleCompare(.side)
+        await wait(0.5)
+        await until("side by side at 100 percent is sharp") { !m.sharpening }
+        save(await pixels(), out.appendingPathComponent("17-side-zoom.png"))
+        m.actualSize = false
+        await wait(0.3)
+        save(await pixels(), out.appendingPathComponent("18-side.png"))
+        await snap("18-side-ui")
+        m.toggleCompare(.side)
+        expect("compare off restores edit", same(await pixels(), edited))
 
         let backup = out.appendingPathComponent("backup"), watch = out.appendingPathComponent("watch")
         try? fm.createDirectory(at: backup, withIntermediateDirectories: true)
@@ -351,6 +491,12 @@ enum SelfCheck {
         await wait(0.8)
         shot(window?.attachedSheet, out.appendingPathComponent("10-export.png"))
         m.showExport = false
+        m.save()
+        let used = m.session, next = AppModel.startingSession(after: used, in: m.library)
+        expect("next launch starts empty", next.photos.isEmpty && next.folder != used.folder && next.defaults == EditSettings() && next.backupFolder == used.backupFolder)
+        expect("previous session is kept", (try? Session.load(used.folderURL))?.photos.count == used.photos.count && !used.photos.isEmpty)
+        try? next.save()
+        expect("unused session is reused", AppModel.startingSession(after: next, in: m.library).folder == next.folder)
         if let old = ProcessInfo.processInfo.environment["ALBA_CHECK_SESSION"] {
             await wait(0.5)
             let count = (try? Session.load(URL(fileURLWithPath: old)))?.photos.count

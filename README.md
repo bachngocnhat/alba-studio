@@ -9,7 +9,7 @@ A native Mac app for tethered shooting. Photos appear as you shoot, get an autom
 - **Presets:** 39 looks (compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs.
 - **Frames:** plain border, Polaroid, film frames with worn edges and stains (including a thin rough white scan border), and your own transparent PNG frames.
 - **Batch work:** copy edits across photos and export many at once as JPEG or 16-bit TIFF, with optional `.xmp` files for Camera Raw.
-- **Studio tools:** external display output, histogram, clipping warnings, 100% zoom and a second copy of the originals.
+- **Studio tools:** external display output, histogram, clipping warnings, zoom up to 400%, before/after comparison and a second copy of the originals.
 - **Languages:** English and Vietnamese. Change it from the appearance menu in the toolbar.
 
 ## Requirements
@@ -44,15 +44,20 @@ USB tethering has only been tested with a simulated camera so far, not with real
 | ⌘T | Shoot |
 | ⌘O | Add photos |
 | ⌘E | Export |
-| ⌘1 | Zoom to 100% |
+| ⌘1 / ⌘0 | Zoom to 100% / fit |
+| ⌘= / ⌘- | Zoom in / out |
+| ⌘ + scroll, or pinch | Zoom at the pointer |
 | ⌘B | Show the original |
+| Hold `\` | Show the original until released |
+| ⌘\ / ⇧⌘\ | Compare in a split view / side by side |
 | ⌘J | Clipping warning |
 | ⇧⌘C / ⇧⌘V | Copy / paste edits |
-| ⌘← / ⌘→ | Previous / next photo |
+| ← / → or ⌘← / ⌘→ | Previous / next photo |
+| ↑ / ↓ | Previous / next preset, in the Preset panel |
 
 ## Where files are stored
 
-- Sessions: `~/Pictures/Alba Studio/<session name>`, with originals in `Originals` and exports in `Exports`.
+- Sessions: `~/Pictures/Alba Studio/<session name>`, with originals in `Originals` and exports in `Exports`. The app starts with an empty session; reopen earlier ones from the session menu.
 - Presets and frames: `~/Library/Application Support/Alba Studio`.
 - Photos added from a folder stay where they are. The app never changes your original photos.
 
