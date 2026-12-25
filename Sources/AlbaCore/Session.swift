@@ -74,7 +74,7 @@ public enum FileNaming {
     public static func safe(_ s: String) -> String {
         let bad = CharacterSet(charactersIn: "/:\\?%*|\"<>").union(.controlCharacters).union(.newlines)
         let r = s.components(separatedBy: bad).joined(separator: "-").trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-        return r.isEmpty ? "anh" : String(r.prefix(180))
+        return r.isEmpty ? "photo" : String(r.prefix(180))
     }
 
     static let tokens = [("{phien}", "{session}"), ("{ngay}", "{date}"), ("{gio}", "{time}"), ("{so}", "{number}"), ("{goc}", "{original}")]

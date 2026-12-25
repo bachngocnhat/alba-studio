@@ -132,7 +132,14 @@ final class AppModel {
     var watching: URL?
     var export = ExportProgress()
     var exportOptions = ExportOptions() { didSet { store(exportOptions, "exportOptions") } }
-    var showExport = false
+    var exportFolder: URL? { didSet { UserDefaults.standard.set(exportFolder?.path, forKey: "exportFolder") } }
+    var exportTarget: URL { exportFolder ?? session.exports }
+    var exportFolderMissing: Bool {
+        guard let exportFolder else { return false }
+        var isDirectory: ObjCBool = false
+        return !(FileManager.default.fileExists(atPath: exportFolder.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+    }
+    var showExport = false { didSet { if showExport && !oldValue && !export.running { export = ExportProgress() } } }
     var showSession = false
     var importing = 0
     var clipboard: EditSettings?
@@ -197,6 +204,7 @@ final class AppModel {
         theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .system
         panelOnLeft = d.bool(forKey: "panelOnLeft")
         if let data = d.data(forKey: "exportOptions"), let o = try? JSONDecoder().decode(ExportOptions.self, from: data) { exportOptions = o }
+        if let path = d.string(forKey: "exportFolder") { exportFolder = URL(fileURLWithPath: path) }
         let last = root == nil ? d.string(forKey: "lastSession") : nil
         session = Self.startingSession(after: last.flatMap { try? Session.load(URL(fileURLWithPath: $0)) }, in: library)
         presets = presetStore.all
@@ -215,8 +223,9 @@ final class AppModel {
 
     static var defaultName: String {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        return tr("Phiên ", "Session ") + f.string(from: Date())
+        return "Session " + f.string(from: Date())
     }
 
     static func startingSession(after last: Session?, in library: URL) -> Session {
@@ -1015,11 +1024,19 @@ final class AppModel {
         do { open(try Session.load(url)) } catch { say(tr("Không mở được phiên: \(error.localizedDescription)", "Could not open the session: \(error.localizedDescription)")) }
     }
 
+    func setExportFolder(_ url: URL) {
+        exportFolder = url.standardizedFileURL.path == session.exports.standardizedFileURL.path ? nil : url
+    }
+
     func runExport(_ ids: [UUID], to folder: URL) {
         flush()
         let photos = session.photos.filter { ids.contains($0.id) }
         guard !photos.isEmpty, !export.running else { return }
         let jobs = photos.enumerated().map { ($0.offset + 1, $0.element, request($0.element.settings, $0.element.analysis, $0.element.info)) }
+        if folder == exportFolder && exportFolderMissing {
+            export = ExportProgress(total: photos.count, problems: [tr("Không thấy thư mục lưu \"\(folder.lastPathComponent)\". Hãy cắm lại ổ hoặc chọn thư mục khác.", "The folder \"\(folder.lastPathComponent)\" is missing. Reconnect the drive or choose another folder.")])
+            return
+        }
         let options = exportOptions, renderer = pipeline.renderer, name = session.name
         exportCancelled = false
         export = ExportProgress(total: jobs.count, running: true, folder: folder)

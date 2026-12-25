@@ -11,6 +11,10 @@ enum SelfCheck {
             Task { await onlyColor(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
         }
+        if env["ALBA_CHECK_ONLY"] == "export" {
+            Task { await onlyExport(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "panels" {
             Task { await onlyPanels(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -260,6 +264,55 @@ enum SelfCheck {
             await wait(0.4)
             shot(window, out.appendingPathComponent("7-\(theme.rawValue).png"))
         }
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
+    private static func onlyExport(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let window = NSApp.windows.first { $0.canBecomeMain }, fm = FileManager.default
+        let kept = m.exportFolder
+        defer { m.exportFolder = kept }
+        m.exportFolder = nil
+        let files = (try? fm.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []
+        m.importFiles(Array(files.filter(ImageLoader.isImage).prefix(1)))
+        await until("photo added") { !m.session.photos.isEmpty && m.session.photos.allSatisfy { $0.analysis != nil } }
+        func count(_ u: URL) -> Int { (try? fm.contentsOfDirectory(atPath: u.path))?.count ?? 0 }
+        func sheet(_ name: String) async {
+            m.showExport = true
+            await wait(0.7)
+            shot(window?.attachedSheet, out.appendingPathComponent(name + ".png"))
+            m.showExport = false
+            await wait(0.5)
+        }
+        expect("default is the session folder", m.exportTarget == m.session.exports)
+        await sheet("1-default")
+        m.runExport(m.targets, to: m.exportTarget)
+        await until("default export") { !m.export.running && count(m.session.exports) == 1 }
+        let other = m.library.deletingLastPathComponent().appendingPathComponent("Client Photos")
+        try? fm.createDirectory(at: other, withIntermediateDirectories: true)
+        m.setExportFolder(other)
+        m.runExport(m.targets, to: m.exportTarget)
+        await until("chosen folder export") { !m.export.running && count(other) == 1 }
+        expect("chosen folder is remembered", AppModel().exportFolder?.path == other.path)
+        m.newSession("Another")
+        expect("new session keeps the chosen folder", m.exportTarget == other)
+        m.importFiles(Array(files.filter(ImageLoader.isImage).prefix(1)))
+        await until("photo in new session") { !m.session.photos.isEmpty && m.session.photos.allSatisfy { $0.analysis != nil } }
+        await sheet("2-chosen")
+        let away = other.deletingLastPathComponent().appendingPathComponent("Unplugged")
+        try? fm.moveItem(at: other, to: away)
+        m.runExport(m.targets, to: m.exportTarget)
+        expect("missing folder is reported", !m.export.running && m.export.problems.count == 1)
+        expect("missing folder is not created", !fm.fileExists(atPath: other.path) && count(m.session.exports) == 0)
+        await sheet("3-missing")
+        try? fm.moveItem(at: away, to: other)
+        m.runExport(m.targets, to: m.exportTarget)
+        await until("works after reconnecting") { !m.export.running && count(other) == 2 && m.export.problems.isEmpty }
+        m.setExportFolder(m.session.exports)
+        expect("choosing the default clears it", m.exportFolder == nil && AppModel().exportFolder == nil)
+        m.exportFolder = kept
         print("DONE")
         fflush(stdout)
         exit(0)

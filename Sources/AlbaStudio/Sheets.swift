@@ -24,7 +24,6 @@ struct ExportSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var all = false
-    @State private var folder: URL?
 
     var body: some View {
         @Bindable var model = model
@@ -56,11 +55,18 @@ struct ExportSheet: View {
                     Text("Display P3").tag(true)
                 }
                 TextField(tr("Tên file", "File name"), text: $model.exportOptions.pattern).help(tr("Dùng {goc} {phien} {ngay} {gio} {so}", "Use {original} {session} {date} {time} {number}"))
-                HStack {
-                    Text(tr("Lưu vào", "Save to"))
-                    Spacer()
-                    Text((folder ?? model.session.exports).lastPathComponent).lineLimit(1).foregroundStyle(.secondary).help((folder ?? model.session.exports).path)
-                    Button(tr("Đổi…", "Change…")) { folder = model.chooseFolder(tr("Lưu vào đây", "Save Here")) ?? folder }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(tr("Lưu vào", "Save to"))
+                        Spacer()
+                        ResetIcon(visible: model.exportFolder != nil, help: tr("Về mặc định: thư mục Exports của phiên", "Back to default: the session's Exports folder")) { model.exportFolder = nil }
+                        Button(tr("Đổi…", "Change…")) { if let u = model.chooseFolder(tr("Lưu vào đây", "Save Here")) { model.setExportFolder(u) } }
+                    }
+                    Text((model.exportTarget.path as NSString).abbreviatingWithTildeInPath)
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(model.exportTarget.path)
+                    if model.exportFolderMissing {
+                        Label(tr("Không thấy thư mục này. Hãy cắm lại ổ hoặc chọn nơi khác.", "This folder is missing. Reconnect the drive or choose another."), systemImage: "exclamationmark.triangle").font(.callout)
+                    }
                 }
                 Toggle(tr("Ghi file .xmp cạnh ảnh RAW để mở bằng Camera Raw", "Write an .xmp file next to each RAW for Camera Raw"), isOn: $model.exportOptions.writeSidecar)
                 if model.exportOptions.writeSidecar { Toggle(tr("Thay file .xmp đã có", "Replace existing .xmp files"), isOn: $model.exportOptions.replaceSidecar) }
@@ -71,7 +77,7 @@ struct ExportSheet: View {
 
             if model.export.total > 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: Double(model.export.done), total: Double(model.export.total)) { Text(model.export.running ? tr("Đang xuất \(model.export.done)/\(model.export.total)", "Exporting \(model.export.done)/\(model.export.total)") : tr("Xong \(model.export.done - model.export.problems.count)/\(model.export.total) ảnh", "Finished \(model.export.done - model.export.problems.count)/\(model.export.total) photos")) }
+                    ProgressView(value: Double(model.export.done), total: Double(model.export.total)) { Text(model.export.running ? tr("Đang xuất \(model.export.done)/\(model.export.total)", "Exporting \(model.export.done)/\(model.export.total)") : tr("Xong \(max(model.export.done - model.export.problems.count, 0))/\(model.export.total) ảnh", "Finished \(max(model.export.done - model.export.problems.count, 0))/\(model.export.total) photos")) }
                         .tint(Brand.primary)
                     let lines = model.export.problems.map { ($0, true) } + model.export.notes.map { ($0, false) }
                     if !lines.isEmpty {
@@ -87,12 +93,11 @@ struct ExportSheet: View {
                 Spacer()
                 Button(tr("Đóng", "Close")) { dismiss() }.keyboardShortcut(.cancelAction)
                 if model.export.running { Button(tr("Dừng", "Stop")) { model.cancelExport() } } else {
-                    Button(tr("Xuất \(ids.count) ảnh", "Export (\(ids.count))")) { model.runExport(ids, to: folder ?? model.session.exports) }.buttonStyle(AlbaButton(kind: .main)).keyboardShortcut(.defaultAction).disabled(ids.isEmpty)
+                    Button(tr("Xuất \(ids.count) ảnh", "Export (\(ids.count))")) { model.runExport(ids, to: model.exportTarget) }.buttonStyle(AlbaButton(kind: .main)).keyboardShortcut(.defaultAction).disabled(ids.isEmpty)
                 }
             }.padding(20)
         }
         .buttonStyle(AlbaButton())
         .frame(width: 520)
-        .onAppear { if !model.export.running { model.export = ExportProgress() } }
     }
 }
