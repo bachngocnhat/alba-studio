@@ -94,7 +94,7 @@ struct CompareBar: View {
         .font(.callout)
         .padding(3)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
+        .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
     }
 
     private func mode(_ m: CompareMode, _ icon: String, _ help: String) -> some View {

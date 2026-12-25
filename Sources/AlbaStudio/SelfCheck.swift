@@ -144,19 +144,24 @@ enum SelfCheck {
     private static func onlyPanels(_ m: AppModel, _ out: URL, _ samples: URL) async {
         await wait(1)
         let window = NSApp.windows.first { $0.canBecomeMain }
+        shot(window, out.appendingPathComponent("empty.png"))
         let files = (try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []
         m.importFiles(Array(files.filter(ImageLoader.isImage).prefix(2)))
         await until("photos added") { !m.session.photos.isEmpty && m.session.photos.allSatisfy { $0.analysis != nil } }
-        for t in Tool.allCases {
-            m.tool = t
-            if t == .frame { m.edit("frame") { $0.frame.kind = .film } }
-            await wait(1)
-            shot(window, out.appendingPathComponent("\(t.rawValue).png"))
+        for theme in [Theme.dark, .light] {
+            m.theme = theme
+            for t in Tool.allCases {
+                m.tool = t
+                if t == .frame { m.edit("frame") { $0.frame.kind = .film } }
+                await wait(0.7)
+                shot(window, out.appendingPathComponent("\(theme.rawValue)-\(t.rawValue).png"))
+            }
+            m.showExport = true
+            await wait(0.8)
+            shot(window?.attachedSheet, out.appendingPathComponent("\(theme.rawValue)-export.png"))
+            m.showExport = false
+            await wait(0.5)
         }
-        m.showExport = true
-        await wait(0.8)
-        shot(window?.attachedSheet, out.appendingPathComponent("export.png"))
-        m.showExport = false
         print("DONE")
         fflush(stdout)
         exit(0)

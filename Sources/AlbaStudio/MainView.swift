@@ -217,7 +217,7 @@ struct EmptyState: View {
             (Text("Alba").bold().foregroundStyle(Brand.text) + Text(" Studio").fontWeight(.light)).font(.system(size: 34))
             Text(tr("Chưa có ảnh trong phiên này", "No photos in this session yet")).font(.title2)
             Text(tr("Cắm máy ảnh rồi chụp, hoặc kéo ảnh vào đây.", "Connect a camera and shoot, or drop photos here.")).foregroundStyle(.secondary)
-            Button(tr("Chọn ảnh…", "Choose Photos…"), systemImage: "photo.badge.plus") { model.chooseFiles() }.controlSize(.large)
+            Button(tr("Chọn ảnh…", "Choose Photos…"), systemImage: "photo.badge.plus") { model.chooseFiles() }.buttonStyle(AlbaButton(kind: .main)).controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))

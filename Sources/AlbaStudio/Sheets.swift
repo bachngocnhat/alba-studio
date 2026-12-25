@@ -13,9 +13,9 @@ struct SessionSheet: View {
             HStack {
                 Spacer()
                 Button(tr("Hủy", "Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(tr("Tạo phiên", "Create"), action: create).keyboardShortcut(.defaultAction)
+                Button(tr("Tạo phiên", "Create"), action: create).buttonStyle(AlbaButton(kind: .main)).keyboardShortcut(.defaultAction)
             }
-        }.padding(20).frame(width: 400)
+        }.buttonStyle(AlbaButton()).padding(20).frame(width: 400)
     }
     private func create() { model.newSession(name); dismiss() }
 }
@@ -56,8 +56,11 @@ struct ExportSheet: View {
                     Text("Display P3").tag(true)
                 }
                 TextField(tr("Tên file", "File name"), text: $model.exportOptions.pattern).help(tr("Dùng {goc} {phien} {ngay} {gio} {so}", "Use {original} {session} {date} {time} {number}"))
-                LabeledContent(tr("Lưu vào", "Save to")) {
-                    HStack { Text((folder ?? model.session.exports).lastPathComponent).lineLimit(1).help((folder ?? model.session.exports).path); Button(tr("Đổi…", "Change…")) { folder = model.chooseFolder(tr("Lưu vào đây", "Save Here")) ?? folder } }
+                HStack {
+                    Text(tr("Lưu vào", "Save to"))
+                    Spacer()
+                    Text((folder ?? model.session.exports).lastPathComponent).lineLimit(1).foregroundStyle(.secondary).help((folder ?? model.session.exports).path)
+                    Button(tr("Đổi…", "Change…")) { folder = model.chooseFolder(tr("Lưu vào đây", "Save Here")) ?? folder }
                 }
                 Toggle(tr("Ghi file .xmp cạnh ảnh RAW để mở bằng Camera Raw", "Write an .xmp file next to each RAW for Camera Raw"), isOn: $model.exportOptions.writeSidecar)
                 if model.exportOptions.writeSidecar { Toggle(tr("Thay file .xmp đã có", "Replace existing .xmp files"), isOn: $model.exportOptions.replaceSidecar) }
@@ -84,10 +87,11 @@ struct ExportSheet: View {
                 Spacer()
                 Button(tr("Đóng", "Close")) { dismiss() }.keyboardShortcut(.cancelAction)
                 if model.export.running { Button(tr("Dừng", "Stop")) { model.cancelExport() } } else {
-                    Button(tr("Xuất \(ids.count) ảnh", "Export (\(ids.count))")) { model.runExport(ids, to: folder ?? model.session.exports) }.keyboardShortcut(.defaultAction).disabled(ids.isEmpty)
+                    Button(tr("Xuất \(ids.count) ảnh", "Export (\(ids.count))")) { model.runExport(ids, to: folder ?? model.session.exports) }.buttonStyle(AlbaButton(kind: .main)).keyboardShortcut(.defaultAction).disabled(ids.isEmpty)
                 }
             }.padding(20)
         }
+        .buttonStyle(AlbaButton())
         .frame(width: 520)
         .onAppear { if !model.export.running { model.export = ExportProgress() } }
     }

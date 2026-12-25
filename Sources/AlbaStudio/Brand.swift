@@ -5,6 +5,7 @@ enum Brand {
     static let primary = Color(nsColor: color(0xFF6B3D))
     static let text = adaptive(light: 0xC43E12, dark: 0xFF6B3D)
     static let selected = adaptive(light: 0x2E2E33, dark: 0xECECF0)
+    static let onSelected = adaptive(light: 0xFFFFFF, dark: 0x1E1E22)
 
     static let fill = dynamic(light: 0x55555C, dark: 0xB4B4BC)
     static let track = dynamic(light: 0xCDCDD2, dark: 0x55555A)

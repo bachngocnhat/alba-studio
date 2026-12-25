@@ -20,8 +20,7 @@ struct ToolPanel: View {
                     }
                     .frame(width: 64, height: 52)
                     .foregroundStyle(model.tool == t ? Brand.selected : Color.primary.opacity(0.75))
-                    .background(model.tool == t ? Brand.selected.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                    .contentShape(Rectangle())
+                    .modifier(SoftFill(on: model.tool == t, radius: 8))
                 }
                 .buttonStyle(.plain)
                 .help(t.title)
@@ -61,6 +60,7 @@ struct ToolPanel: View {
             }
             if ![.camera, .info].contains(model.tool) { Divider(); EditActions().padding(10) }
         }
+        .buttonStyle(AlbaButton())
         .frame(width: 292)
     }
 }
@@ -328,8 +328,7 @@ struct PresetPanel: View {
                 if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(on ? Brand.selected.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+            .modifier(SoftFill(on: on))
         }
         .buttonStyle(.plain)
         .id("preset-\(p?.id ?? "none")")
@@ -381,10 +380,10 @@ struct CropPanel: View {
                     ForEach(ratios, id: \.0) { r in
                         let on = s.crop.ratioWidth == r.1 && s.crop.ratioHeight == r.2
                         Button { set(r.1, r.2) } label: {
-                            Text(r.0).font(.callout).evenLines().frame(maxWidth: .infinity).frame(height: 29)
-                                .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
-                        }.buttonStyle(.plain)
+                            Text(r.0)
+                        }
+                        .buttonStyle(AlbaButton(kind: .tile, on: on))
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
                 HStack {
@@ -468,8 +467,7 @@ struct FramePanel: View {
                         if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
                     }
                     .padding(6)
-                    .background(on ? Brand.selected.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
+                    .modifier(SoftFill(on: on))
                 }
                 .buttonStyle(.plain)
                 .contextMenu { Button(tr("Xóa khung", "Delete Frame"), role: .destructive) { model.delete(f) } }
@@ -493,13 +491,8 @@ struct FramePanel: View {
     }
 
     private func tile(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.callout).lineLimit(1).evenLines().frame(maxWidth: .infinity).frame(height: 33)
-                .background(on ? Brand.selected.opacity(0.2) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Brand.selected : Color(nsColor: .separatorColor)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        Button(title, action: action)
+        .buttonStyle(AlbaButton(kind: .tile, on: on, height: 33))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -591,14 +584,17 @@ struct CameraPanel: View {
                 Button { Task { await cam.shoot() } } label: {
                     Label(cam.shooting ? tr("Đang chụp…", "Shooting…") : tr("Chụp", "Shoot"), systemImage: "camera.shutter.button").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large).disabled(cam.shooting)
+                .buttonStyle(AlbaButton(kind: .main)).controlSize(.large).disabled(cam.shooting)
             }
             if cam.state == .needsRemoteMode {
                 Text(tr("Trên máy Sony: Menu → Mạng/USB → Chế độ kết nối USB → PC Remote (Điều khiển từ PC). Rồi rút và cắm lại dây.", "On the Sony camera: Menu → Network/USB → USB Connection Mode → PC Remote. Then unplug and reconnect the cable.")).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             let others = cam.devices.filter { $0 !== cam.current }
             if !others.isEmpty {
-                Menu(tr("Chọn thiết bị khác", "Choose Another Device")) { ForEach(others, id: \.self) { d in Button(d.name ?? tr("Thiết bị", "Device")) { cam.connect(d) } } }.font(.callout)
+                Menu { ForEach(others, id: \.self) { d in Button(d.name ?? tr("Thiết bị", "Device")) { cam.connect(d) } } } label: {
+                    Text(tr("Chọn thiết bị khác", "Choose Another Device")) + Text("  ") + Text(Image(systemName: "chevron.down")).font(.caption2)
+                }
+                .menuStyle(.button).buttonStyle(AlbaButton())
             }
         }
         if cam.current != nil {
