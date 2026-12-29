@@ -20,7 +20,31 @@ extension Preset {
         let film = tr("Phim màu và đen trắng", "Film stocks"), vintage = "Vintage", basic = tr("Cơ bản", "Basic")
         let compact = tr("Phim máy compact", "Compact camera film"), fair = tr("Da trắng hồng", "Fair pink skin")
         let country = tr("Đồng quê Nhật", "Japanese countryside")
+        let concept = tr("Chân dung concept", "Concept portrait")
         return [
+            make(concept, "concept.heritage", tr("Cổ phục cam teal", "Heritage orange and teal")) {
+                $0.contrast = 12; $0.highlights = -55; $0.shadows = 12; $0.blacks = -18; $0.vibrance = 8; $0.saturation = -4
+                $0.hue = [5, -8, -48, 100, 15, -5, 0, 0]; $0.bandSaturation = [5, 10, -15, -45, -25, -25, -10, -5]; $0.bandLuminance = [0, 22, -15, -60, -25, -10, 0, 10]
+                $0.primaryHue = [5, 60, -8]; $0.primarySaturation = [5, -5, 8]
+                $0.gradeShadow = GradeZone(hue: 212, saturation: 24); $0.gradeMidtone = GradeZone(hue: 20, saturation: 8); $0.gradeHighlight = GradeZone(hue: 20, saturation: 14); $0.gradeBalance = -10
+                $0.curve = [CurvePoint(0, 4), CurvePoint(56, 46), CurvePoint(128, 126), CurvePoint(192, 194), CurvePoint(255, 250)]
+                $0.curveRed = [CurvePoint(0, 0), CurvePoint(64, 61), CurvePoint(192, 194), CurvePoint(255, 255)]
+                $0.curveGreen = [CurvePoint(0, 2), CurvePoint(128, 128), CurvePoint(255, 254)]
+                $0.curveBlue = [CurvePoint(0, 8), CurvePoint(64, 67), CurvePoint(128, 127), CurvePoint(255, 253)]
+                $0.texture = -8; $0.vignette = -20
+            },
+            make(concept, "concept.rain", tr("Mưa xanh", "Green rain")) {
+                $0.temperature = -24; $0.contrast = 5; $0.highlights = -50; $0.shadows = 12; $0.whites = -25; $0.blacks = -8; $0.saturation = -6
+                $0.hue = [4, 0, -8, 25, -5, -25, 0, 0]; $0.bandSaturation = [-10, -12, -10, -20, -10, -20, -35, -30]; $0.bandLuminance = [2, 22, 5, -22, 5, 0, 0, 10]
+                $0.primaryHue = [5, 8, -15]; $0.primarySaturation = [-5, -5, 0]
+                $0.gradeShadow = GradeZone(hue: 140, saturation: 12); $0.gradeMidtone = GradeZone(hue: 170, saturation: 6); $0.gradeHighlight = GradeZone(hue: 180, saturation: 26)
+                $0.curve = [CurvePoint(0, 6), CurvePoint(64, 54), CurvePoint(128, 124), CurvePoint(192, 186), CurvePoint(255, 236)]
+                $0.curveRed = [CurvePoint(0, 2), CurvePoint(64, 63), CurvePoint(192, 184), CurvePoint(255, 240)]
+                $0.curveGreen = [CurvePoint(0, 5), CurvePoint(128, 130), CurvePoint(255, 255)]
+                $0.curveBlue = [CurvePoint(0, 0), CurvePoint(64, 61), CurvePoint(192, 190), CurvePoint(255, 250)]
+                $0.clarity = -8; $0.texture = -5; $0.grain = 8; $0.vignette = -15
+            },
+
             make(country, "country.dusk", tr("Chiều tà", "Golden dusk")) {
                 $0.temperature = 25; $0.tint = -9; $0.saturation = 0; $0.curve = [CurvePoint(0, 9), CurvePoint(55, 44), CurvePoint(128, 114), CurvePoint(200, 178), CurvePoint(255, 222)]
                 $0.hue = [6, 1, -36, -41, -24, -35, -21, 0]; $0.bandSaturation = [-10, 20, -11, -17, 9, 1, 1, 0]; $0.bandLuminance = [-20, -14, -28, -15, 2, 12, 7, 0]
