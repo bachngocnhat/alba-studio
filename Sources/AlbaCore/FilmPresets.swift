@@ -197,6 +197,13 @@ extension Preset {
                 $0.hue = [18, 4, 6, 34, 6, -10, 0, 0]; $0.bandSaturation = [4, 0, -12, -10, 0, 0, 0, 0]
                 $0.gradeShadow = GradeZone(hue: 188, saturation: 12); $0.gradeHighlight = GradeZone(hue: 34, saturation: 11); $0.grain = 12
             },
+            make(ricoh, "gr.highland", tr("GR Vùng cao", "GR Highland")) {
+                $0.contrast = 14; $0.highlights = -40; $0.shadows = -6; $0.saturation = -6; $0.clarity = 12
+                $0.curve = [CurvePoint(0, 15), CurvePoint(38, 33), CurvePoint(94, 82), CurvePoint(153, 138), CurvePoint(205, 196), CurvePoint(255, 238)]
+                $0.hue = [6, -20, 44, 64, 10, -62, -30, 0]; $0.bandSaturation = [4, 0, -30, -4, -4, -2, -20, -10]; $0.bandLuminance = [-6, 2, -8, -28, -14, -18, -10, 0]
+                $0.gradeShadow = GradeZone(hue: 168, saturation: 12); $0.gradeMidtone = GradeZone(hue: 160, saturation: 7); $0.gradeHighlight = GradeZone(hue: 205, saturation: 6)
+                $0.grain = 8; $0.vignette = -18
+            },
             make(ricoh, "gr.bleach", "GR Bleach Bypass") {
                 $0.contrast = 46; $0.saturation = -62; $0.clarity = 22; $0.blacks = -10; $0.vignette = -18
                 $0.gradeGlobal = GradeZone(hue: 80, saturation: 5); $0.grain = 20
