@@ -394,6 +394,26 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(Analyzer.face(CIImage(cgImage: scene(tilt: 0)), context: renderer.context))
     }
 
+    func testAutoKeepsBrightScenesAndUsesTheFullRange() {
+        func ramp(_ low: Float, _ high: Float) -> [SIMD3<Float>] { (0..<1000).map { SIMD3(repeating: ColorBaker.toLinear(low + (high - low) * Float($0) / 999)) } }
+        func tones(_ pixels: [SIMD3<Float>], _ a: Adjustments) -> (low: Float, high: Float) {
+            let v = pixels.map { ColorBaker.apply($0, a).y }.sorted()
+            return (v[v.count / 100], v[v.count * 99 / 100])
+        }
+        let hazy = ramp(0.35, 0.85), a = Analyzer.autoTone(pixels: hazy)
+        XCTAssertEqual(a.exposure, 0)
+        XCTAssertGreaterThan(tones(hazy, a).high, tones(hazy, Adjustments()).high)
+        XCTAssertLessThan(tones(hazy, a).low, tones(hazy, Adjustments()).low)
+        let sunny = ramp(0.02, 1.3), b = Analyzer.autoTone(pixels: sunny)
+        XCTAssertLessThan(b.highlights, -30)
+        XCTAssertLessThan(tones(sunny, b).high, 0.99)
+        let middle = { (p: [SIMD3<Float>]) in ColorBaker.apply(p[500], Analyzer.autoTone(pixels: p)).y }
+        XCTAssertEqual(middle(hazy.map { $0 / 2 }), middle(hazy), accuracy: 0.08)
+        XCTAssertGreaterThan(Analyzer.autoTone(pixels: hazy.map { $0 / 2 }).exposure, 0.5)
+        let shaded = Analyzer.FaceTone(middle: 0.08, bright: 0.16)
+        XCTAssertGreaterThan(Analyzer.autoTone(pixels: sunny, face: shaded).exposure, 0.3)
+    }
+
     func testScaleKeepsCroppedContent() {
         let dark = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400))
         let white = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 250, y: 200, width: 50, height: 100))
