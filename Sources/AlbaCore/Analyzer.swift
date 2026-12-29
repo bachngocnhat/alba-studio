@@ -12,6 +12,9 @@ public enum Analyzer {
         r.detectedAngle = level.angle
         r.levelConfident = level.confident
         r.faces = faces(base, context: context)
+        let front = subjects(base, context: context)
+        r.subject = front.mask
+        r.parts = front.parts
         return r
     }
 

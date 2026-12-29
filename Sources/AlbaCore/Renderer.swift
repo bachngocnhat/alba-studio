@@ -48,7 +48,8 @@ public struct RenderRequest {
 
 public final class Renderer {
     public let context: CIContext
-    private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    private let sRGB = Renderer.sRGB
     private lazy var clipCube = ColorBaker.clippingCube()
     private var cubes: [(Adjustments, String?, Double, Int, Data)] = []
     private var films: [(FilmFrame.Key, CIImage)] = []
@@ -56,6 +57,7 @@ public final class Renderer {
     private let lock = NSLock()
     private let skin = SkinSmoother()
     private let details = FaceDetailer()
+    private let subject = SubjectLight()
 
     public init() {
         context = CIContext(options: [.workingColorSpace: ImageLoader.linearSpace, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
@@ -87,7 +89,7 @@ public final class Renderer {
         return data
     }
 
-    private func applyCube(_ image: CIImage, _ data: Data, _ n: Int = ColorBaker.dimension) -> CIImage {
+    private static func applyCube(_ image: CIImage, _ data: Data, _ n: Int = ColorBaker.dimension) -> CIImage {
         let f = CIFilter.colorCubeWithColorSpace()
         f.inputImage = image
         f.cubeDimension = Float(n)
@@ -96,7 +98,13 @@ public final class Renderer {
         return f.outputImage ?? image
     }
 
-    private func gain(_ image: CIImage, _ k: CGFloat) -> CIImage {
+    /// Light and color only, for looking at a photo rather than showing it.
+    static func toned(_ image: CIImage, _ a: Adjustments) -> CIImage {
+        let n = ColorBaker.fastDimension
+        return applyCube(gain(image, 1 / CGFloat(ColorBaker.headroom)), ColorBaker.bake(a, lut: nil, lutAmount: 0, dimension: n), n).cropped(to: image.extent)
+    }
+
+    private static func gain(_ image: CIImage, _ k: CGFloat) -> CIImage {
         image.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
             "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0)])
@@ -118,15 +126,16 @@ public final class Renderer {
 
     public func develop(_ base: CIImage, _ r: RenderRequest, size: CGSize? = nil, fast: Bool = false) -> CIImage {
         let size = size ?? base.extent.size
-        let base = baked(base, r.settings.spots, size: size)
+        let long = max(size.width, size.height)
+        let base = NoiseReducer.apply(baked(base, r.settings.spots, size: size), amount: r.settings.noise / 100, long: long)
         let n = fast ? ColorBaker.fastDimension : ColorBaker.dimension
         let a = r.adjustments
         let g = r.geometry(for: size)
         let rect = CGRect(x: 0, y: 0, width: max(g.size.width.rounded(.down), 1), height: max(g.size.height.rounded(.down), 1))
         var image = base.clampedToExtent().transformed(by: g.transform).cropped(to: rect)
-        let long = max(size.width, size.height)
         let before = image
-        image = applyCube(gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r, n), n).cropped(to: rect)
+        image = subject.apply(image, r.analysis, skipped: r.settings.skipped, subject: r.settings.subjectLight, background: r.settings.backgroundLight, size: size, transform: g.transform)
+        image = Self.applyCube(Self.gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r, n), n).cropped(to: rect)
         if r.settings.skin > 0, let faces = r.analysis.faces {
             image = skin.apply(image, before: before, faces: faces, amount: r.settings.skin / 100, size: size, transform: g.transform)
         }
@@ -160,7 +169,15 @@ public final class Renderer {
         return image
     }
 
-    public func clipping(_ image: CIImage) -> CIImage { applyCube(image, clipCube).cropped(to: image.extent) }
+    /// Expects a developed photo, so the crop is already done.
+    public func subjectsMarked(_ image: CIImage, _ r: RenderRequest, size: CGSize) -> CIImage {
+        subject.marked(image, r.analysis, skipped: r.settings.skipped, size: size, transform: r.geometry(for: size).transform)
+    }
+
+    /// The noise step alone, for callers that keep its result.
+    public func denoised(_ image: CIImage, _ amount: Double, size: CGSize) -> CIImage { NoiseReducer.apply(image, amount: amount / 100, long: max(size.width, size.height)) }
+
+    public func clipping(_ image: CIImage) -> CIImage { Self.applyCube(image, clipCube).cropped(to: image.extent) }
 
     public static func color(_ hex: String) -> CIColor {
         let v = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0xFFFFFF

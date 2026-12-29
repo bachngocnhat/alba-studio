@@ -414,6 +414,205 @@ final class CoreTests: XCTestCase {
         XCTAssertGreaterThan(Analyzer.autoTone(pixels: sunny, face: shaded).exposure, 0.3)
     }
 
+    func testSubjectAndBackgroundChangeSeparately() throws {
+        let gray = CIImage(color: CIColor(red: 0.2, green: 0.2, blue: 0.2, colorSpace: ImageLoader.linearSpace)!).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let c = CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.linearGray)!, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        c.setFillColor(gray: 1, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: 30, height: 40))
+        var analysis = PhotoAnalysis()
+        analysis.subject = try Data(contentsOf: write(c.makeImage()!, "mask.png", type: .png))
+        var s = EditSettings()
+        s.autoEnabled = false
+        func sides(_ s: EditSettings, _ a: PhotoAnalysis) -> (left: Float, right: Float) {
+            let p = Analyzer.pixels(renderer.develop(gray, RenderRequest(settings: s, analysis: a)), longEdge: 60, context: renderer.context)
+            return (p[20 * 60 + 8].x, p[20 * 60 + 52].x)
+        }
+        XCTAssertTrue(SubjectLight.ready)
+        let plain = sides(s, analysis)
+        s.subjectLight = 1
+        XCTAssertEqual(sides(s, analysis).left, 0.4, accuracy: 0.02)
+        XCTAssertEqual(sides(s, analysis).right, plain.right, accuracy: 0.005)
+        s.subjectLight = 0; s.backgroundLight = -1
+        XCTAssertEqual(sides(s, analysis).left, plain.left, accuracy: 0.005)
+        XCTAssertEqual(sides(s, analysis).right, 0.1, accuracy: 0.01)
+        analysis.subject = Data()
+        XCTAssertEqual(sides(s, analysis).right, plain.right, accuracy: 0.001)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(EditSettings()), as: UTF8.self).contains("subjectAmount"))
+    }
+
+    /// Two shapes that touch: a person on the left, an animal on the right, and a separate thing far right.
+    func testSubjectsAreToldApart() throws {
+        let w = 120, h = 80
+        var mask = [UInt8](repeating: 0, count: w * h), things = mask, people = mask, body = mask
+        for y in 20..<70 { for x in 0..<w {
+            let i = y * w + x
+            if (10..<70).contains(x) { mask[i] = 255; things[i] = 1 }
+            if (90..<110).contains(x) { mask[i] = 255; things[i] = 2 }
+            if (10..<40).contains(x) { body[i] = 230 }
+        } }
+        let plain = Analyzer.split(mask, things: things, people: people, body: nil, width: w, height: h)
+        XCTAssertEqual(plain.count, 2)
+        let parts = Analyzer.split(mask, things: things, people: people, body: body, width: w, height: h)
+        XCTAssertEqual(parts.count, 3)
+        let kept = try XCTUnwrap(SubjectParts(GrayPNG.write(parts.labels, w, h)))
+        XCTAssertEqual(kept.labels, parts.labels)
+        let person = kept.part(at: CGPoint(x: 0.2, y: 0.4)), animal = kept.part(at: CGPoint(x: 0.5, y: 0.4)), thing = kept.part(at: CGPoint(x: 0.83, y: 0.4))
+        XCTAssertEqual(Set([person, animal, thing]).count, 3)
+        XCTAssertFalse([person, animal, thing].contains(nil))
+        XCTAssertNil(kept.part(at: CGPoint(x: 0.5, y: 0.95)))
+        // Two people in one shape, with a few pixels nobody claimed.
+        for y in 20..<70 { for x in 10..<70 where x != 40 { people[y * w + x] = x < 40 ? 1 : 2 } }
+        let pair = Analyzer.split(mask, things: things, people: people, body: nil, width: w, height: h)
+        XCTAssertEqual(pair.count, 3)
+        XCTAssertFalse(zip(pair.labels, mask).contains { $0 == 0 && $1 > 0 })
+    }
+
+    func testSkippedSubjectIsLitLikeTheBackground() throws {
+        let w = 160, h = 100, renderer = Renderer()
+        var mask = [UInt8](repeating: 0, count: w * h), labels = mask
+        for y in 0..<h { for x in 0..<w where (20..<60).contains(x) || (100..<140).contains(x) { mask[y * w + x] = 252; labels[y * w + x] = x < 80 ? 1 : 2 } }
+        var analysis = PhotoAnalysis()
+        analysis.subject = GrayPNG.write(mask, w, h)
+        analysis.parts = GrayPNG.write(labels, w, h)
+        let base = CIImage(color: CIColor(red: 0.2, green: 0.2, blue: 0.2, colorSpace: ImageLoader.linearSpace)!).cropped(to: CGRect(x: 0, y: 0, width: w * 4, height: h * 4))
+        func light(_ s: EditSettings, _ x: Int) -> Float {
+            let image = renderer.develop(base, RenderRequest(settings: s, analysis: analysis))
+            return Analyzer.pixels(image.cropped(to: CGRect(x: x * 4 - 8, y: 180, width: 16, height: 16)), longEdge: 16, context: renderer.context)[100].x
+        }
+        var s = EditSettings()
+        s.autoEnabled = false
+        s.subjectLight = 1
+        XCTAssertEqual(light(s, 40), light(s, 120), accuracy: 0.01)
+        s.skipped = [2]
+        XCTAssertGreaterThan(light(s, 40), light(s, 120) * 1.4)
+        XCTAssertEqual(light(s, 120), light(s, 80), accuracy: 0.01)
+        XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(s)).skipped, [2])
+        XCTAssertEqual(LookMatcher.look(of: s, on: EditSettings()).skipped, [])
+    }
+
+    func testWarmUpFindsRecentCameras() throws {
+        XCTAssertTrue(WarmUp.raw(WarmUp.Camera(make: "Alba", model: "Test")))
+        let library = temp.appendingPathComponent("library")
+        for (n, model) in ["ILCE-7M4", "ZV-E10"].enumerated() {
+            var s = Session(name: "s\(n)", folder: library.appendingPathComponent("s\(n)"))
+            for ext in ["arw", "jpg"] {
+                var p = Photo(url: URL(fileURLWithPath: "/a.\(ext)"), originalName: "a", source: .folder, settings: EditSettings())
+                p.info.make = "SONY"
+                p.info.camera = ext == "jpg" ? "Phone" : model
+                s.photos.append(p)
+            }
+            try s.save()
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: Double(n) * 60 - 600)], ofItemAtPath: s.file.path)
+        }
+        XCTAssertEqual(WarmUp.cameras(in: library).map(\.model), ["ZV-E10", "ILCE-7M4"])
+        XCTAssertEqual(WarmUp.cameras(in: library).first?.fullName, "Sony ZV-E10")
+        XCTAssertEqual(WarmUp.cameras(in: temp.appendingPathComponent("nowhere")), [])
+    }
+
+    func testEmbeddedPreviewSurvivesBrokenFiles() throws {
+        let renderer = Renderer()
+        let picture = renderer.cgImage(CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 400)))!
+        let jpeg = try Data(contentsOf: write(picture, "inside.jpg", type: .jpeg))
+        func little(_ v: Int, _ n: Int) -> [UInt8] { (0..<n).map { UInt8(v >> (8 * $0) & 255) } }
+        var tiff: [UInt8] = [0x49, 0x49] + little(42, 2) + little(8, 4) + little(3, 2)
+        for (tag, type, value) in [(274, 3, 6), (513, 4, 50), (514, 4, jpeg.count)] { tiff += little(tag, 2) + little(type, 2) + little(1, 4) + little(value, 4) }
+        tiff += little(0, 4)
+        let file = Data(tiff) + jpeg, url = FileManager.default.temporaryDirectory.appendingPathComponent("alba-\(UUID().uuidString).arw")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try file.write(to: url)
+        let found = try XCTUnwrap(EmbeddedPreview.image(url))
+        XCTAssertEqual([found.width, found.height], [240, 360])
+        for cut in [0, 5, 20, 49, 60, 400] {
+            try file.prefix(cut).write(to: url)
+            XCTAssertNil(EmbeddedPreview.image(url))
+        }
+        // A directory that points at itself must not loop forever.
+        var loop = Data(tiff)
+        loop.replaceSubrange(46..<50, with: little(8, 4))
+        try loop.write(to: url)
+        XCTAssertNil(EmbeddedPreview.image(url))
+    }
+
+    func testNoiseReductionKeepsEdges() {
+        XCTAssertTrue(NoiseReducer.ready)
+        let box = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let noise = CIFilter(name: "CIRandomGenerator")!.outputImage!.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0.04), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0.04), "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0.04),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0.18, y: 0.18, z: 0.18, w: 1)]).cropped(to: box)
+        let white = CIImage(color: CIColor(red: 0.8, green: 0.8, blue: 0.8, colorSpace: ImageLoader.linearSpace)!).cropped(to: CGRect(x: 200, y: 0, width: 100, height: 200))
+        let image = white.composited(over: noise)
+        func spread(_ i: CIImage) -> Float {
+            let p = Analyzer.pixels(i.cropped(to: CGRect(x: 40, y: 40, width: 100, height: 100)), longEdge: 100, context: renderer.context).map(\.x)
+            let m = p.reduce(0, +) / Float(p.count)
+            return (p.reduce(0) { $0 + ($1 - m) * ($1 - m) } / Float(p.count)).squareRoot()
+        }
+        let clean = NoiseReducer.apply(image, amount: 0.7, long: 6000)
+        XCTAssertLessThan(spread(clean), spread(image) * 0.4)
+        let row = Analyzer.pixels(clean.cropped(to: CGRect(x: 150, y: 100, width: 100, height: 1)), longEdge: 100, context: renderer.context).map(\.x)
+        XCTAssertGreaterThan(row[53] - row[46], 0.5)
+    }
+
+    func testLookIsLearnedFromSamples() throws {
+        func scene(_ shift: Int) -> [SIMD3<Float>] {
+            (0..<3000).map { i in
+                // Brightness and colors spread like in an ordinary photo.
+                let at = Double((i * 37 + shift) % 1000) / 1000, k = min(max(LookStats.marks.lastIndex { $0 <= at } ?? 0, 0), 5)
+                let part = min(max((at - LookStats.marks[k]) / (LookStats.marks[k + 1] - LookStats.marks[k]), 0), 1)
+                let l = Float(SampleLook.tones[k] + (SampleLook.tones[k + 1] - SampleLook.tones[k]) * part), band = (i / 3 + shift) % 8
+                let hue = ColorBaker.hueColor(Float(SampleLook.bandHue[band])), tint = hue - ColorBaker.luma(hue)
+                let c = (i % 3 == 0 ? tint * Float(SampleLook.bandChroma[band]) + l : SIMD3<Float>(SampleLook.warmth) + l).clamped(lowerBound: .zero, upperBound: .one)
+                return SIMD3(ColorBaker.toLinear(c.x), ColorBaker.toLinear(c.y), ColorBaker.toLinear(c.z))
+            }
+        }
+        func distance(_ a: Adjustments, _ b: Adjustments) -> Float {
+            scene(311).reduce(0) { sum, p in let d = ColorBaker.apply(p, a) - ColorBaker.apply(p, b); return sum + (d * d).sum().squareRoot() } / 3000
+        }
+        for id in ["builtin.concept.rain", "builtin.vintage.instant", "builtin.film.kodachrome"] {
+            let look = try XCTUnwrap(Preset.builtIns.first { $0.id == id }).adjustments
+            let learned = try XCTUnwrap(SampleLook.adjustments(from: [scene(0).map { ColorBaker.apply($0, look) }]))
+            XCTAssertLessThan(distance(learned, look), distance(Adjustments(), look) * 0.85, id)
+        }
+        let gray = scene(0).map { p in SIMD3<Float>(repeating: ColorBaker.luma(ColorBaker.apply(p, Adjustments()))) }
+        XCTAssertTrue(try XCTUnwrap(SampleLook.adjustments(from: [gray])).grayscale)
+        XCTAssertNil(SampleLook.adjustments(from: []))
+    }
+
+    func testMatchingEvensOutSkin() throws {
+        func photo(_ skin: SIMD3<Float>) -> PhotoAnalysis {
+            var a = PhotoAnalysis()
+            a.faces = [FaceMark(outline: [], holes: [], height: 0.2, skin: [Double(skin.x), Double(skin.y), Double(skin.z)], parts: nil)]
+            return a
+        }
+        let good = photo(SIMD3(0.42, 0.28, 0.20)), dark = photo(SIMD3(0.20, 0.13, 0.12))
+        var s = EditSettings()
+        s.presetID = "builtin.concept.heritage"; s.manual.contrast = 10; s.crop = CropSettings(ratioWidth: 1, ratioHeight: 1)
+        var other = EditSettings()
+        other.skin = 30; other.crop = CropSettings(ratioWidth: 4, ratioHeight: 5)
+        let preset = Preset.builtIns.first { $0.id == s.presetID }
+        let copied = LookMatcher.look(of: s, on: other)
+        XCTAssertEqual(copied.presetID, s.presetID)
+        XCTAssertEqual(copied.crop, other.crop)
+        XCTAssertEqual(copied.skin, 30)
+        let goal = RenderRequest(settings: s, analysis: good, preset: preset), from = try XCTUnwrap(LookMatcher.skin(dark, copied)), to = try XCTUnwrap(LookMatcher.skin(good, s))
+        let done = LookMatcher.match(RenderRequest(settings: copied, analysis: dark, preset: preset), from, to: goal, to)
+        let a = LookMatcher.shown(from, RenderRequest(settings: done, analysis: dark, preset: preset).adjustments, nil, 1), b = LookMatcher.shown(to, goal.adjustments, nil, 1)
+        XCTAssertGreaterThan(done.manual.exposure, 0.5)
+        for i in 0..<3 { XCTAssertEqual(a[i], b[i], accuracy: 0.03) }
+        let same = LookMatcher.match(goal, to, to: goal, to)
+        XCTAssertEqual(same.manual.exposure, s.manual.exposure, accuracy: 0.05)
+        XCTAssertEqual(same.manual.temperature, s.manual.temperature, accuracy: 3)
+    }
+
+    func testFavoritesAreKept() throws {
+        let folder = temp.appendingPathComponent("favorites"), store = PresetStore(folder: folder), mine = Preset(name: "Mine")
+        try store.save(mine)
+        try store.setFavorite(mine.id, true)
+        try store.setFavorite("builtin.concept.rain", true)
+        XCTAssertEqual(PresetStore(folder: folder).favorites, [mine.id, "builtin.concept.rain"])
+        try store.delete(mine.id)
+        XCTAssertEqual(PresetStore(folder: folder).favorites, ["builtin.concept.rain"])
+    }
+
     func testScaleKeepsCroppedContent() {
         let dark = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400))
         let white = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 250, y: 200, width: 50, height: 100))

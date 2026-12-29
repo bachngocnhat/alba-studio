@@ -7,6 +7,7 @@ extension AppModel {
     func startPicking() {
         guard canBalance else { return }
         if picking { return stopPicking() }
+        stopChoosing()
         grid = false
         showOriginal = false
         compare = .off
@@ -76,16 +77,6 @@ struct BalanceRow: View {
                     .accessibilityAddTraits(mark?.automatic == true ? .isSelected : [])
             }
             .disabled(!model.canBalance)
-        }
-    }
-}
-
-struct BalanceReset: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        ResetIcon(visible: model.picking || model.live.settings.balance != nil, help: tr("Bỏ cân trắng, về màu cũ", "Remove white balance and restore the color")) {
-            model.stopPicking()
-            model.removeBalance()
         }
     }
 }

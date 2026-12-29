@@ -185,6 +185,29 @@ public struct EditSettings: Codable, Equatable, Sendable {
     private var eyesAmount: Double?
     private var teethAmount: Double?
     private var healing: [Spot]?
+    private var subjectAmount: Double?
+    private var backgroundAmount: Double?
+    private var noiseAmount: Double?
+    private var skippedSubjects: [Int]?
+    /// Subjects the user turned off. They are lit like the background. Belongs to one photo only.
+    public var skipped: [Int] {
+        get { skippedSubjects ?? [] }
+        set { skippedSubjects = newValue.isEmpty ? nil : newValue.sorted() }
+    }
+    /// Exposure of the subject alone, in stops.
+    public var subjectLight: Double {
+        get { subjectAmount ?? 0 }
+        set { subjectAmount = newValue == 0 ? nil : newValue }
+    }
+    /// Exposure of everything behind the subject, in stops.
+    public var backgroundLight: Double {
+        get { backgroundAmount ?? 0 }
+        set { backgroundAmount = newValue == 0 ? nil : newValue }
+    }
+    public var noise: Double {
+        get { noiseAmount ?? 0 }
+        set { noiseAmount = newValue > 0 ? newValue : nil }
+    }
     public var spots: [Spot] {
         get { healing ?? [] }
         set { healing = newValue.isEmpty ? nil : newValue }
@@ -222,7 +245,12 @@ public struct PhotoAnalysis: Codable, Equatable, Sendable {
     public var detectedAngle: Double?
     public var levelConfident = false
     public var faces: [FaceMark]?
+    /// Gray PNG of the subject. Empty when none was found, nil when it was never looked for.
+    public var subject: Data?
+    /// Gray PNG naming each subject by number. Empty when there are not at least two.
+    public var parts: Data?
     public var needsFaces: Bool { faces?.contains { $0.parts?.teeth == nil } ?? true }
+    public var needsUpdate: Bool { needsFaces || subject == nil || parts == nil }
     public init() {}
 
     public func angle(for settings: EditSettings) -> Double {

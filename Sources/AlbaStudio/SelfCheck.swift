@@ -23,6 +23,18 @@ enum SelfCheck {
             Task { await onlyFace(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
         }
+        if env["ALBA_CHECK_ONLY"] == "many" {
+            Task { await onlyMany(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
+        if env["ALBA_CHECK_ONLY"] == "raws" {
+            Task { await onlyRaws(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
+        if env["ALBA_CHECK_ONLY"] == "batch" {
+            Task { await onlyBatch(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "keys" {
             Task { await onlyKeys(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -681,6 +693,248 @@ enum SelfCheck {
         for theme in [Theme.dark, .light] { m.theme = theme; await wait(0.6); shot(window, out.appendingPathComponent("2-\(theme.rawValue).png")) }
         m.tool = .light
         expect("changing tool stops it", !m.spotting && !m.canvas.picking)
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
+    /// How the app feels with a full day of photos. Longest pause of the main thread per action.
+    private static func onlyMany(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        func pause(_ name: String, _ seconds: Double, _ work: () -> Void) async {
+            var gaps: [Double] = [], last = CACurrentMediaTime()
+            let begin = last
+            work()
+            while CACurrentMediaTime() - begin < seconds {
+                await wait(0.004)
+                let now = CACurrentMediaTime()
+                gaps.append((now - last) * 1000)
+                last = now
+            }
+            let late = gaps.filter { $0 > 25 }.reduce(0, +)
+            print(String(format: "PAUSE %@: longest %.0f ms, blocked %.0f ms of %.0f", name, gaps.max() ?? 0, late, seconds * 1000))
+        }
+        let begin = CACurrentMediaTime()
+        await pause("import \(files.count)", 3) { m.importFiles(files) }
+        await until("photos added", 45) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        print(String(format: "     import took %.1f s", CACurrentMediaTime() - begin))
+        await until("thumbnails", 30) { m.thumbnails.count == files.count }
+        await wait(1)
+        await pause("idle", 1) {}
+        m.tool = .light
+        await pause("grid select all", 1) { m.selectAll() }
+        await pause("edit all in grid", 2) { m.edit("all") { $0.manual.contrast = 12 } }
+        await until("thumbnails redrawn", 30) { m.session.photos.allSatisfy { $0.settings.manual.contrast == 12 } }
+        await wait(3)
+        m.select(m.session.photos[files.count / 2].id)
+        await pause("leave grid", 1) { m.grid = false }
+        for i in 0..<6 { await pause("next photo \(i)", 0.6) { m.step(1) } }
+        await pause("one edit", 1) { m.edit("one") { $0.manual.contrast = 30 } }
+        await drag(m, "\(files.count) photos")
+        m.tool = .preset
+        await wait(2)
+        await pause("choose preset", 1) { m.choosePreset(m.presets[3].id) }
+        for t in Tool.allCases { await pause("open \(t.rawValue)", 0.6) { m.tool = t } }
+        await pause("save", 1) { m.save() }
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
+    /// How long a RAW photo takes to appear, and how sliders keep up with the heavy effects on.
+    private static func onlyRaws(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        // A covered window is not drawn, which would spoil the numbers.
+        NSApp.windows.first { $0.canBecomeMain }?.level = .floating
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        await wait(Double(ProcessInfo.processInfo.environment["ALBA_CHECK_WAIT"] ?? "") ?? 0)
+        let begin = CACurrentMediaTime()
+        m.importFiles(files)
+        await until("first picture", 30) { m.thumbnails.count > 0 }
+        await until("thumbnails", 30) { m.thumbnails.count == files.count }
+        print(String(format: "     all pictures after %.2f s", CACurrentMediaTime() - begin))
+        await until("photos added", 30) { m.session.photos.allSatisfy { $0.analysis != nil } }
+        print(String(format: "     import took %.2f s", CACurrentMediaTime() - begin))
+        m.tool = .light
+        m.select(m.session.photos[0].id)
+        m.grid = false
+        await wait(2)
+        if ProcessInfo.processInfo.environment["ALBA_CHECK_WAIT"] != nil { print("DONE"); fflush(stdout); exit(0) }
+        for i in 1..<files.count {
+            let t = CACurrentMediaTime(), old = m.frameCount
+            m.step(1)
+            while m.frameCount == old && CACurrentMediaTime() - t < 5 { await wait(0.002) }
+            print(String(format: "STEP %d: %.0f ms", i, (CACurrentMediaTime() - t) * 1000))
+            await wait(1.2)
+        }
+        let face = m.session.photos.first { $0.analysis?.faces?.isEmpty == false }
+        if let face { m.select(face.id) }
+        await wait(1)
+        let looks: [(String, (inout EditSettings) -> Void)] = [("plain", { _ in }), ("noise", { $0.noise = 50 }), ("subject", { $0.subjectLight = 0.5; $0.backgroundLight = -0.5 }),
+            ("skin", { $0.skin = 60 }), ("eyes and teeth", { $0.eyes = 60; $0.teeth = 60 }), ("clarity and texture", { $0.manual.clarity = 20; $0.manual.texture = 20 })]
+        func run(_ name: String) async {
+            m.edit("tick") { $0.manual.contrast = 1 }
+            await wait(0.4)
+            let first = m.engine.displayedCount, t = CACurrentMediaTime()
+            var i = 0
+            while CACurrentMediaTime() - t < 1.5 { i += 1; m.edit("tick") { $0.manual.contrast = Double(i % 60) }; await wait(0.006) }
+            print(String(format: "TICK %@: %.0f on screen/s of %.0f", name, Double(m.engine.displayedCount - first) / 1.5, Double(i) / 1.5))
+            await wait(0.3)
+        }
+        for (name, change) in looks {
+            m.edit("look") { $0 = EditSettings(); change(&$0) }
+            await run(name)
+        }
+        m.edit("look") { s in looks.forEach { $0.1(&s) } }
+        await run("everything")
+        m.actualSize = true
+        await wait(1.5)
+        await run("everything at 100%")
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
+    private static func onlyBatch(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        let window = NSApp.windows.first { $0.canBecomeMain }
+        window?.setContentSize(NSSize(width: 1100, height: 1250))
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        m.importFiles(files)
+        await until("photos added", 30) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        let faces = m.session.photos.filter { $0.analysis?.faces?.isEmpty == false }
+        guard faces.count > 1, let face = faces.first, face.analysis?.subject?.isEmpty == false else { return print("FAIL need two portraits") }
+        func show(_ id: UUID) async { m.grid = false; m.focus = id; m.selection = [id]; m.refresh(); await wait(0.8) }
+        func snap(_ name: String) async { await wait(0.6); shot(window, out.appendingPathComponent(name + ".png")) }
+        func pixels() async -> CGImage? {
+            await wait(0.4)
+            m.engine.capturing = true
+            m.engine.redraw(.main)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[.main]
+        }
+        m.tool = .light
+        await show(face.id)
+        let clean = await pixels(), start = m.settings
+        m.holdOriginal = true
+        let original = await pixels()
+        m.holdOriginal = false
+        await snap("1-light")
+        m.edit("subject") { $0.subjectLight = 0.6; $0.backgroundLight = -0.8 }
+        expect("subject and background change the photo", !same(clean, await pixels()))
+        m.holdOriginal = true
+        expect("original view is untouched", same(original, await pixels()))
+        m.holdOriginal = false
+        await snap("2-subject")
+        m.undo()
+        let undone = await pixels()
+        expect("undo restores the photo", m.settings == start && same(clean, undone))
+
+        if let two = m.session.photos.first(where: { SubjectParts($0.analysis?.parts)?.count ?? 0 > 1 }), let window {
+            await show(two.id)
+            func click(_ x: CGFloat, _ y: CGFloat) {
+                let r = m.canvas.imageRect, k = window.backingScaleFactor
+                let p = m.canvas.convert(CGPoint(x: (r.minX + r.width * x) / k, y: (r.minY + r.height * y) / k), to: nil)
+                m.canvas.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            }
+            let plain = await pixels(), exposed = m.output.isOn
+            m.toggleChoosing()
+            save(await pixels(), out.appendingPathComponent("2b-choosing-all.png"))
+            expect("subjects are tinted while choosing", m.choosing && m.canvas.picking && !same(plain, m.engine.captured[.main]) && !exposed)
+            click(0.72, 0.6)
+            await wait(0.3)
+            expect("a click leaves one subject out", m.settings.skipped.count == 1)
+            save(await pixels(), out.appendingPathComponent("2b-choosing-one.png"))
+            await snap("2b-choosing-ui")
+            click(0.2, 0.2)
+            expect("the last subject stays", m.settings.skipped.count == 1 && m.toast != nil)
+            click(0.05, 0.95)
+            expect("the background is refused", m.settings.skipped.count == 1)
+            m.toggleChoosing()
+            let again = await pixels()
+            expect("done shows the photo again", !m.choosing && same(plain, again))
+            m.edit("one") { $0.subjectLight = 1; $0.backgroundLight = -0.5 }
+            save(await pixels(), out.appendingPathComponent("2c-one-subject.png"))
+            m.copyEdits()
+            expect("the choice is not copied", m.clipboard?.skipped.isEmpty == true && m.clipboard?.subjectLight == 1)
+            m.toggleChoosing()
+            await show(face.id)
+            expect("choosing ends on a photo with one subject", !m.choosing || m.subjectParts != nil)
+            m.stopChoosing()
+        } else { print("FAIL no photo with two subjects") }
+        m.tool = .effects
+        m.actualSize = true
+        await until("full size is ready", 20) { !m.sharpening }
+        let rough = await pixels()
+        m.edit("noise") { $0.noise = 60 }
+        expect("noise reduction changes the photo at 100%", !same(rough, await pixels()))
+        await snap("3-noise")
+        m.undo()
+        m.actualSize = false
+
+        m.tool = .preset
+        let wanted = "builtin.concept.rain"
+        m.toggleFavorite(wanted)
+        expect("favorite is pinned first and only once", m.presetGroups.first?.1.map(\.id) == [wanted] && m.presetGroups.flatMap(\.1).filter { $0.id == wanted }.count == 1)
+        expect("no preset is lost", m.presetGroups.flatMap(\.1).count == m.presets.count)
+        m.choosePreset(nil)
+        m.stepPreset(1)
+        expect("arrow keys start with the favorites", m.settings.presetID == wanted)
+        await snap("4-favorites")
+        let count = m.presets.count
+        m.learnPreset(from: Array(files.prefix(2)))
+        await until("preset learned from photos", 20) { !m.learning && m.presets.count == count + 1 }
+        expect("learned preset is chosen", m.settings.presetID == m.presets.first { !$0.builtIn }?.id)
+        await wait(1)
+        await snap("5-learned")
+
+        m.choosePreset("builtin.concept.heritage")
+        m.edit("bright") { $0.manual.exposure = 0.3 }
+        m.tool = .light
+        await wait(0.4)
+        let old = m.session.photos.map(\.settings)
+        m.selection = Set(m.session.photos.map(\.id))
+        await snap("6-before-match")
+        m.matchSelected()
+        await until("photos matched", 20) { !m.matching }
+        let model = m.photo!
+        func skin(_ p: Photo) -> Double {
+            guard let s = LookMatcher.skin(p.analysis, p.settings)?.colors.first else { return -1 }
+            let c = ColorBaker.apply(s, m.request(p.settings, p.analysis, p.info).adjustments)
+            return Double(c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722)
+        }
+        expect("reference is unchanged", model.settings == old[m.index(model.id)!])
+        for p in m.session.photos where p.id != model.id {
+            print(String(format: "     %@ skin %.3f reference %.3f exposure %+.2f", p.name, skin(p), skin(model), p.settings.manual.exposure))
+            expect("same look", p.settings.presetID == model.settings.presetID)
+            if skin(p) >= 0 { expect("same skin brightness", abs(skin(p) - skin(model)) < 0.04) }
+        }
+        await wait(1)
+        m.grid = true
+        await snap("7-matched")
+        m.grid = false
+        m.undo()
+        expect("one undo restores every photo", m.session.photos.map(\.settings) == old)
+
+        m.edit("batch export") { $0.subjectLight = 0.5; $0.noise = 40 }
+        m.save()
+        if let back = try? Session.load(m.session.folderURL) { expect("saved session keeps the new sliders", back.photos.allSatisfy { $0.settings.subjectLight == 0.5 && $0.settings.noise == 40 }) } else { print("FAIL could not reload") }
+        m.runExport([face.id], to: out)
+        await until("export finished", 60) { !m.export.running }
+        expect("export worked", m.export.problems.isEmpty && m.export.done == 1)
+        m.theme = .dark
+        m.tool = .preset
+        await snap("8-dark")
+        if var saved = try? Session.load(m.session.folderURL), let i = saved.photos.firstIndex(where: { $0.id == face.id }) {
+            saved.photos[i].analysis?.subject = nil
+            saved.photos[i].analysis?.auto.exposure = 0.77
+            try? saved.save()
+            m.openSession(saved.folderURL)
+            await until("older sessions find the subject later", 20) { m.session.photos.first { $0.id == face.id }?.analysis?.subject?.isEmpty == false }
+            expect("older sessions keep their Auto values", m.session.photos.first { $0.id == face.id }?.analysis?.auto.exposure == 0.77)
+        } else { print("FAIL could not reload") }
         print("DONE")
         fflush(stdout)
         exit(0)

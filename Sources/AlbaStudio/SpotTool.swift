@@ -11,6 +11,7 @@ extension AppModel {
         if spotting { return stopSpotting() }
         guard canBalance else { return }
         stopPicking()
+        stopChoosing()
         grid = false
         showOriginal = false
         compare = .off
@@ -46,7 +47,7 @@ extension AppModel {
 
     func updateMarks() {
         let on = spotting && canBalance
-        canvas.picking = picking || on
+        canvas.picking = picking || choosing || on
         guard on, let p = photo, p.info.width > 0, p.info.height > 0 else {
             canvas.brush = 0
             canvas.marks = []
@@ -64,7 +65,7 @@ struct SpotGroup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(tr("Chấm mụn", "Spot removal")).font(.headline)
+                Text(tr("Chấm mụn", "Spot removal")).font(.callout)
                 Spacer()
                 ResetIcon(visible: !model.live.settings.spots.isEmpty && !model.usesDefaults, help: tr("Bỏ tất cả chỗ đã chấm", "Remove all spots")) { model.removeSpots() }
             }

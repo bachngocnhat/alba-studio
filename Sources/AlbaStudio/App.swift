@@ -54,6 +54,7 @@ struct AlbaStudioApp: App {
                 Divider()
                 Button(tr("Chép chỉnh sửa", "Copy Edits")) { model.copyEdits() }.keyboardShortcut("c", modifiers: [.command, .shift])
                 Button(tr("Dán chỉnh sửa", "Paste Edits")) { model.pasteEdits() }.keyboardShortcut("v", modifiers: [.command, .shift])
+                Button(tr("Khớp màu theo ảnh đang xem", "Match Selected to This Photo")) { model.matchSelected() }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(!model.canMatch)
                 Button(tr("Chọn tất cả ảnh", "Select All Photos")) { model.selectAll() }.keyboardShortcut("a", modifiers: [.command, .shift])
                 Divider()
                 Button(tr("Ảnh trước", "Previous Photo")) { model.step(-1) }.keyboardShortcut(.leftArrow, modifiers: .command)

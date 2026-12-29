@@ -13,6 +13,7 @@ struct ToolPanel: View {
     private var rail: some View {
         VStack(spacing: 4) {
             ForEach(Tool.allCases) { t in
+                if [.light, .crop, .info].contains(t) { Divider().frame(width: 40).padding(.vertical, 2) }
                 Button { model.tool = t } label: {
                     VStack(spacing: 4) {
                         Image(systemName: t.icon).font(.system(size: 18)).frame(height: 22)
@@ -227,10 +228,29 @@ struct AutoRow: View {
     }
 }
 
+struct MatchRow: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if !model.usesDefaults, model.selection.count > 1 {
+            VStack(alignment: .leading, spacing: 5) {
+                Button { model.matchSelected() } label: {
+                    Label(model.matching ? tr("Đang khớp màu…", "Matching…") : tr("Khớp màu theo ảnh đang xem", "Match to This Photo"), systemImage: "square.on.square.dashed").frame(maxWidth: .infinity)
+                }
+                .disabled(!model.canMatch)
+                Text(tr("Các ảnh đã chọn nhận preset và màu của ảnh này, rồi tự chỉnh cho độ sáng và màu da giống nhau.", "The selected photos get this look, then brightness and skin tone are evened out."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct LightPanel: View {
+    private static let light: [WritableKeyPath<Adjustments, Double>] = [\.exposure, \.contrast, \.highlights, \.shadows, \.whites, \.blacks]
+    private static let color: [WritableKeyPath<Adjustments, Double>] = [\.temperature, \.tint, \.vibrance, \.saturation]
     var body: some View {
         AutoRow()
-        Group2(title: tr("Ánh sáng", "Light")) {
+        MatchRow()
+        Fold(title: tr("Ánh sáng", "Light"), key: "light", edited: { s in Self.light.contains { s.manual[keyPath: $0] != 0 } }) { s in Self.light.forEach { s.manual[keyPath: $0] = 0 } } content: {
             ToneRow(title: tr("Độ sáng", "Exposure"), key: \.exposure, range: -4...4, format: "%+.2f")
             ToneRow(title: tr("Tương phản", "Contrast"), key: \.contrast)
             ToneRow(title: tr("Vùng sáng", "Highlights"), key: \.highlights)
@@ -238,20 +258,23 @@ struct LightPanel: View {
             ToneRow(title: tr("Điểm trắng", "Whites"), key: \.whites)
             ToneRow(title: tr("Điểm đen", "Blacks"), key: \.blacks)
         }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(tr("Màu", "Color")).font(.headline)
-                Spacer()
-                BalanceReset()
-            }
-            .frame(height: 16)
+        SubjectGroup()
+        Fold(title: tr("Màu", "Color"), key: "color", edited: { s in s.balance != nil || Self.color.contains { s.manual[keyPath: $0] != 0 } }) { s in
+            s.balance = nil
+            Self.color.forEach { s.manual[keyPath: $0] = 0 }
+        } content: {
             BalanceRow()
             ToneRow(title: tr("Lạnh – ấm", "Temperature"), key: \.temperature)
             ToneRow(title: tr("Xanh lá – hồng", "Tint"), key: \.tint)
             ToneRow(title: tr("Rực màu nhạt", "Vibrance"), key: \.vibrance)
             ToneRow(title: tr("Bão hòa", "Saturation"), key: \.saturation)
         }
-        Group2(title: tr("Chỉnh từng màu", "Color mixer")) { ColorMixer() }
+        Fold(title: tr("Chỉnh từng màu", "Color mixer"), key: "mixer", open: false, edited: { s in [s.manual.hue, s.manual.bandSaturation, s.manual.bandLuminance].contains { $0.contains { $0 != 0 } } }) { s in
+            let none = [Double](repeating: 0, count: 8)
+            s.manual.hue = none
+            s.manual.bandSaturation = none
+            s.manual.bandLuminance = none
+        } content: { ColorMixer() }
     }
 }
 
@@ -278,12 +301,18 @@ struct PresetPanel: View {
     @State private var renaming: Preset?
     @State private var name = ""
     @State private var closed: Set<String> = []
+    @State private var hovered: String?
 
     var body: some View {
-        HStack {
-            Button(tr("Nhập…", "Import…"), systemImage: "square.and.arrow.down") { model.importPresets() }
-            Button(tr("Lưu từ ảnh…", "Save from Photo…"), systemImage: "plus") { name = ""; naming = true }.disabled(model.photo == nil)
+        Menu {
+            Button(tr("Lưu từ ảnh đang xem…", "Save from This Photo…"), systemImage: "photo") { name = ""; naming = true }.disabled(model.photo == nil)
+            Button(tr("Tạo từ ảnh mẫu…", "Create from Sample Photos…"), systemImage: "eyedropper.halffull") { model.learnPreset() }.disabled(model.learning)
+            Button(tr("Nhập file .xmp, .dng, .cube…", "Import .xmp, .dng or .cube…"), systemImage: "square.and.arrow.down") { model.importPresets() }
+        } label: {
+            Label(model.learning ? tr("Đang đọc màu…", "Reading colors…") : tr("Thêm preset", "Add Preset"), systemImage: "plus")
         }
+        .menuStyle(.button).buttonStyle(AlbaButton(kind: .tile))
+        .help(tr("Lưu, nhập, hoặc để app dựng preset từ ảnh có màu bạn thích", "Save, import, or let the app build a preset from photos with colors you like"))
         if !model.usesDefaults { UseForNewRow() }
         if model.settings.presetID != nil {
             VStack(alignment: .leading, spacing: 10) {
@@ -326,6 +355,20 @@ struct PresetPanel: View {
         }
     }
 
+    private func star(_ p: Preset) -> some View {
+        let on = model.favorites.contains(p.id)
+        let help = on ? tr("Bỏ khỏi yêu thích", "Remove from Favorites") : tr("Thêm vào yêu thích", "Add to Favorites")
+        return Button { model.toggleFavorite(p.id) } label: {
+            Image(systemName: on ? "star.fill" : "star").foregroundStyle(on ? Brand.selected : Color.secondary)
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(on || hovered == p.id ? 1 : 0)
+        .padding(.trailing, 6)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
     private func row(_ p: Preset?) -> some View {
         let on = model.settings.presetID == p?.id
         return Button { model.choosePreset(on ? nil : p?.id) } label: {
@@ -336,13 +379,16 @@ struct PresetPanel: View {
                 if let p, !p.ignored.isEmpty { Image(systemName: "info.circle").foregroundStyle(.secondary).help(tr("Không hỗ trợ: ", "Not supported: ") + p.ignoredTitles.joined(separator: ", ")) }
                 if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
             }
-            .padding(.leading, 4).padding(.trailing, 8).padding(.vertical, 4)
+            .padding(.leading, 4).padding(.trailing, p == nil ? 8 : 32).padding(.vertical, 4)
             .modifier(SoftFill(on: on))
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) { if let p { star(p) } }
+        .onHover { inside in if inside { hovered = p?.id } else if hovered == p?.id { hovered = nil } }
         .help(on && p != nil ? tr("Bấm lần nữa để bỏ preset", "Click again to remove the preset") : p?.name ?? "")
         .id("preset-\(p?.id ?? "none")")
         .contextMenu {
+            if let p { Button(model.favorites.contains(p.id) ? tr("Bỏ khỏi yêu thích", "Remove from Favorites") : tr("Thêm vào yêu thích", "Add to Favorites")) { model.toggleFavorite(p.id) } }
             if let p, !p.builtIn {
                 Button(tr("Đổi tên…", "Rename…")) { name = p.name; renaming = p }
                 Button(tr("Xóa preset", "Delete Preset"), role: .destructive) { model.delete(p) }
@@ -356,41 +402,56 @@ private struct LevelRow: View {
     let title: String
     let path: WritableKeyPath<EditSettings, Double>
     var body: some View {
-        Segments(title: title, selection: Binding(get: { model.live.settings[keyPath: path] }, set: { v in model.chooseLevel(path, v) }), items: [
-            (tr("Tắt", "Off"), 0), (tr("Nhẹ", "Light"), 30), (tr("Vừa", "Medium"), 60), (tr("Mạnh", "Strong"), 90)
-        ])
-        .help(tr("Bấm lại mức đang chọn để tắt", "Click the selected level again to turn it off"))
+        HStack(spacing: 8) {
+            Text(title).font(.callout).lineLimit(1).minimumScaleFactor(0.85).frame(width: 72, alignment: .leading)
+            Segments(title: title, selection: Binding(get: { model.live.settings[keyPath: path] }, set: { v in model.chooseLevel(path, v) }), items: [
+                (tr("Tắt", "Off"), 0), (tr("Nhẹ", "Low"), 30), (tr("Vừa", "Mid"), 60), (tr("Mạnh", "High"), 90)
+            ])
+            .help(tr("Bấm lại mức đang chọn để tắt", "Click the selected level again to turn it off"))
+        }
     }
 }
 
 struct EffectsPanel: View {
     @Environment(AppModel.self) private var model
+    private static let detail: [WritableKeyPath<Adjustments, Double>] = [\.sharpness, \.texture, \.clarity]
+    private static let mood: [WritableKeyPath<Adjustments, Double>] = [\.dehaze, \.vignette, \.grain]
     var body: some View {
-        Group2(title: tr("Khuôn mặt", "Face")) {
-            LevelRow(title: tr("Mức làm mịn", "Smoothing level"), path: \.skin)
-            SliderRow(title: tr("Làm mịn da", "Smooth skin"), path: \.skin, range: 0...100, format: "%.0f")
-            Text(tr("Sáng mắt", "Brighten eyes")).font(.callout)
-            LevelRow(title: tr("Sáng mắt", "Brighten eyes"), path: \.eyes)
-            Text(tr("Trắng răng", "Whiten teeth")).font(.callout)
-            LevelRow(title: tr("Trắng răng", "Whiten teeth"), path: \.teeth)
+        Fold(title: tr("Chân dung", "Portrait"), key: "portrait", edited: { $0.skin > 0 || $0.eyes > 0 || $0.teeth > 0 || !$0.spots.isEmpty }) {
+            $0.skin = 0
+            $0.eyes = 0
+            $0.teeth = 0
+            $0.spots = []
+        } content: {
+            LevelRow(title: tr("Mịn da", "Skin"), path: \.skin)
+            LevelRow(title: tr("Sáng mắt", "Eyes"), path: \.eyes)
+            LevelRow(title: tr("Trắng răng", "Teeth"), path: \.teeth)
+            SliderRow(title: tr("Mịn da, chỉnh kỹ", "Skin, fine control"), path: \.skin, range: 0...100, format: "%.0f")
             if !model.usesDefaults, model.photo?.analysis?.faces?.isEmpty == true {
                 Text(tr("Không thấy khuôn mặt trong ảnh này.", "No face found in this photo.")).font(.caption).foregroundStyle(.secondary)
             }
+            SpotGroup()
         }
-        SpotGroup()
-        Group2(title: tr("Hạt phim", "Film grain")) {
-            SliderRow(title: tr("Lượng hạt", "Amount"), path: \.manual.grain, range: 0...100, format: "%.0f")
-            SliderRow(title: tr("Cỡ hạt", "Size"), path: \.manual.grainSize, range: 5...100, reset: 25, format: "%.0f")
-        }
-        Group2(title: tr("Mờ và nét", "Blur and detail")) {
-            SliderRow(title: tr("Làm mờ", "Blur"), path: \.blur, range: 0...100, format: "%.0f")
+        Fold(title: tr("Độ nét và nhiễu", "Detail and noise"), key: "detail", edited: { s in s.noise > 0 || s.blur > 0 || Self.detail.contains { s.manual[keyPath: $0] != 0 } }) { s in
+            s.noise = 0
+            s.blur = 0
+            Self.detail.forEach { s.manual[keyPath: $0] = 0 }
+        } content: {
+            SliderRow(title: tr("Khử nhiễu", "Noise reduction"), path: \.noise, range: 0...100, format: "%.0f")
+                .help(tr("Phóng 100% để thấy rõ kết quả", "Zoom to 100% to judge the result"))
             SliderRow(title: tr("Làm nét", "Sharpen"), path: \.manual.sharpness, range: 0...100, format: "%.0f")
             SliderRow(title: tr("Kết cấu", "Texture"), path: \.manual.texture)
             SliderRow(title: tr("Độ trong", "Clarity"), path: \.manual.clarity)
+            SliderRow(title: tr("Làm mờ", "Blur"), path: \.blur, range: 0...100, format: "%.0f")
         }
-        Group2(title: tr("Không khí", "Atmosphere")) {
+        Fold(title: tr("Không khí và hạt phim", "Mood and grain"), key: "mood", edited: { s in Self.mood.contains { s.manual[keyPath: $0] != 0 } }) { s in
+            Self.mood.forEach { s.manual[keyPath: $0] = 0 }
+            s.manual.grainSize = 25
+        } content: {
             SliderRow(title: tr("Khử sương", "Dehaze"), path: \.manual.dehaze)
             SliderRow(title: tr("Tối góc", "Vignette"), path: \.manual.vignette)
+            SliderRow(title: tr("Hạt phim", "Film grain"), path: \.manual.grain, range: 0...100, format: "%.0f")
+            if model.live.settings.manual.grain > 0 { SliderRow(title: tr("Cỡ hạt", "Grain size"), path: \.manual.grainSize, range: 5...100, reset: 25, format: "%.0f") }
         }
     }
 }
@@ -632,8 +693,10 @@ struct CameraPanel: View {
                 .menuStyle(.button).buttonStyle(AlbaButton())
             }
         }
+        // Otherwise macOS puts the cursor in the file name, and shortcut keys would type into it.
+        .onAppear { DispatchQueue.main.async { NSApp.windows.first { $0.canBecomeMain }?.makeFirstResponder(nil) } }
         if cam.current != nil {
-            Group2(title: tr("Thông tin máy", "Camera details")) {
+            Fold(title: tr("Thông tin máy", "Camera details"), key: "camera") {
                 InfoRow(title: tr("Pin", "Battery"), value: s.battery.map { "\($0)%" })
                 InfoRow(title: tr("Tốc độ", "Shutter"), value: s.shutter)
                 InfoRow(title: tr("Khẩu độ", "Aperture"), value: s.aperture)
@@ -646,7 +709,7 @@ struct CameraPanel: View {
                 InfoRow(title: tr("Số máy", "Serial number"), value: s.serial)
             }
         }
-        Group2(title: tr("Phiên chụp", "Session")) {
+        Fold(title: tr("Phiên chụp", "Session"), key: "session") {
             InfoRow(title: tr("Tên", "Name"), value: model.session.name)
             InfoRow(title: tr("Số shot", "Shots"), value: "\(model.session.shots)")
             InfoRow(title: tr("Tạo lúc", "Created"), value: model.session.created.formatted(date: .numeric, time: .shortened))
@@ -654,12 +717,12 @@ struct CameraPanel: View {
                 TextField(tr("Mẫu tên", "Name pattern"), text: $model.session.namePattern).textFieldStyle(.roundedBorder).onSubmit { model.saveSoon() }
             }.font(.callout).help(tr("Dùng {phien} {ngay} {gio} {so} {goc}", "Use {session} {date} {time} {number} {original}"))
         }
-        Group2(title: tr("Nhận ảnh từ thư mục", "Watch a folder")) {
+        Fold(title: tr("Nhận ảnh từ thư mục", "Watch a folder"), key: "watch") {
             folder(model.watching?.path, on: tr("Đang theo dõi", "Watching"), off: tr("Ảnh mới trong thư mục sẽ tự vào phiên.", "New photos in the folder join the session automatically."), icon: "folder.badge.gearshape") {
                 if let u = model.chooseFolder(tr("Theo dõi", "Watch")) { model.watch(u) }
             } clear: { model.watch(nil) }
         }
-        Group2(title: tr("Sao lưu", "Backup")) {
+        Fold(title: tr("Sao lưu", "Backup"), key: "backup") {
             folder(model.session.backupFolder, on: tr("Đang chép sang", "Copying to"), off: tr("Chép thêm một bản ảnh gốc sang ổ khác.", "Keep an extra copy of the originals on another drive."), icon: "externaldrive") {
                 if let u = model.chooseFolder(tr("Sao lưu vào đây", "Back Up Here")) { model.setBackup(u) }
             } clear: { model.setBackup(nil) }

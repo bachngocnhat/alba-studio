@@ -13,6 +13,7 @@ struct LiveFrame {
     var compare = CompareMode.off
     var split: CGFloat = 0.5
     var clipping = false
+    var choosing = false
     var fast = false
     var actualSize = false
     var zoom: CGFloat = 1
@@ -23,6 +24,8 @@ struct LiveFrame {
 struct LiveReport {
     var photo: UUID
     var failed = false
+    /// False when there was no view to draw into, as in the grid. The histogram is still right.
+    var drawn = true
     var histogram: Histogram?
     var imageRect = CGRect.zero
     var contentSize = CGSize.zero
@@ -49,6 +52,9 @@ final class LiveEngine {
     private var region: (url: URL, rect: CGRect, image: CIImage)?
     private var regionBusy = false
     private var healed: [(base: CIImage, spots: [Spot], image: CIImage)] = []
+    private var calm: [(base: CIImage, amount: Double, image: CIImage)] = []
+    private let aheadQueue = DispatchQueue(label: "live.ahead", qos: .utility)
+    private var ahead: [URL] = []
     private var full: (url: URL, image: CIImage)?
     private var histogramTime = Date.distantPast
     private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -141,7 +147,12 @@ final class LiveEngine {
             lock.lock()
             let layer = layers[target], inset = insets[target] ?? 0
             lock.unlock()
-            guard let drawable = target == channel ? ready : layer.flatMap(drawable) else { continue }
+            guard let drawable = target == channel ? ready : layer.flatMap(drawable) else {
+                if target == .main && layer == nil && !frame.fast {
+                    onReport?(target, LiveReport(photo: frame.photo, drawn: false, histogram: renderer.histogram(frame.original ? base : developed)))
+                }
+                continue
+            }
             let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
             var report = LiveReport(photo: frame.photo)
             let image = compose(frame, base, developed, size, inset, target, &report)
@@ -208,12 +219,13 @@ final class LiveEngine {
         }
     }
 
+    /// Spots and noise do not depend on the other sliders, so their result is kept while those move.
     private func develop(_ base: CIImage, _ request: RenderRequest, size: CGSize? = nil, fast: Bool = false) -> CIImage {
         let spots = request.settings.spots
-        guard !spots.isEmpty else { return renderer.develop(base, request, size: size, fast: fast) }
+        guard !spots.isEmpty else { return quiet(base, request, size: size, fast: fast) }
         var clean = request
         clean.settings.spots = []
-        if let hit = healed.first(where: { $0.base === base && $0.spots == spots }) { return renderer.develop(hit.image, clean, size: size, fast: fast) }
+        if let hit = healed.first(where: { $0.base === base && $0.spots == spots }) { return quiet(hit.image, clean, size: size, fast: fast) }
         let near = healed.filter { $0.base === base && $0.spots.count < spots.count && Array(spots.prefix($0.spots.count)) == $0.spots }.max { $0.spots.count < $1.spots.count }
         var image = near?.image ?? base
         for start in stride(from: near?.spots.count ?? 0, to: spots.count, by: 4) {
@@ -223,6 +235,18 @@ final class LiveEngine {
         }
         healed.append((base, spots, image))
         if healed.count > 3 { healed.removeFirst() }
+        return quiet(image, clean, size: size, fast: fast)
+    }
+
+    private func quiet(_ base: CIImage, _ request: RenderRequest, size: CGSize?, fast: Bool) -> CIImage {
+        let amount = request.settings.noise
+        guard amount > 0 else { return renderer.develop(base, request, size: size, fast: fast) }
+        var clean = request
+        clean.settings.noise = 0
+        if let hit = calm.first(where: { $0.base === base && $0.amount == amount }) { return renderer.develop(hit.image, clean, size: size, fast: fast) }
+        guard let image = texture(renderer.denoised(base, amount, size: size ?? base.extent.size), base.extent.integral) else { return renderer.develop(base, request, size: size, fast: fast) }
+        calm.append((base, amount, image))
+        if calm.count > 2 { calm.removeFirst() }
         return renderer.develop(image, clean, size: size, fast: fast)
     }
 
@@ -271,9 +295,10 @@ final class LiveEngine {
         return image.transformed(by: t, highQualityDownsample: true)
     }
 
-    private func finish(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ target: LiveChannel) -> CIImage {
+    private func finish(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ target: LiveChannel, size: CGSize? = nil) -> CIImage {
         if target == .main && frame.original { return base }
-        let marked = target == .main && frame.clipping ? renderer.clipping(developed) : developed
+        var marked = target == .main && frame.clipping ? renderer.clipping(developed) : developed
+        if target == .main && frame.choosing { marked = renderer.subjectsMarked(marked, frame.request, size: size ?? base.extent.size) }
         return renderer.framed(marked, frame.request, fast: frame.fast)
     }
 
@@ -301,7 +326,7 @@ final class LiveEngine {
             lock.unlock()
             if let ready {
                 let sharp = frame.original ? ready : develop(ready, frame.request, size: fullSize, fast: frame.fast)
-                return finish(frame, ready, sharp, .main).transformed(by: moved, highQualityDownsample: z < 1)
+                return finish(frame, ready, sharp, .main, size: fullSize).transformed(by: moved, highQualityDownsample: z < 1)
             }
             loadRegion(source, frame.url, need.insetBy(dx: -size.width * 0.35, dy: -size.height * 0.35).intersection(bounds).integral)
         }
@@ -349,16 +374,46 @@ final class LiveEngine {
 
     private func base(_ url: URL, _ baseSize: CGFloat) throws -> CIImage {
         let key = "\(url.path)|\(baseSize)"
-        if let i = bases.firstIndex(where: { $0.key == key }) {
-            let hit = bases.remove(at: i)
-            bases.append(hit)
-            return hit.image
-        }
+        if let hit = kept(key) { return hit }
         let loaded = try ImageLoader.load(url, maxPixel: baseSize)
         guard let image = texture(loaded, loaded.extent.integral) else { throw ImageLoader.LoadError.unreadable }
+        return keep(image, key, baseSize)
+    }
+
+    private func kept(_ key: String) -> CIImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let i = bases.firstIndex(where: { $0.key == key }) else { return nil }
+        let hit = bases.remove(at: i)
+        bases.append(hit)
+        return hit.image
+    }
+
+    private func keep(_ image: CIImage, _ key: String, _ baseSize: CGFloat) -> CIImage {
+        lock.lock()
+        defer { lock.unlock() }
+        // Two loads of one photo must end with one image, because later steps are cached by identity.
+        if let i = bases.firstIndex(where: { $0.key == key }) { return bases[i].image }
         bases.append((key, image))
         if bases.count > (baseSize > 3000 ? 4 : 8) { bases.removeFirst() }
         return image
+    }
+
+    /// Opens the photos the user is likely to look at next. A newer call replaces what is still waiting.
+    func prepare(_ urls: [URL], baseSize: CGFloat) {
+        lock.lock()
+        ahead = urls
+        lock.unlock()
+        aheadQueue.async { [self] in
+            while true {
+                lock.lock()
+                let next = ahead.isEmpty ? nil : ahead.removeFirst()
+                let known = next.map { u in bases.contains { $0.key == "\(u.path)|\(baseSize)" } } ?? false
+                lock.unlock()
+                guard let next else { return }
+                if !known { autoreleasepool { _ = try? base(next, baseSize) } }
+            }
+        }
     }
 }
 

@@ -28,6 +28,10 @@ extension RenderRequest {
         r.settings.eyes = 0
         r.settings.teeth = 0
         r.settings.spots = []
+        r.settings.subjectLight = 0
+        r.settings.backgroundLight = 0
+        r.settings.noise = 0
+        r.settings.skipped = []
         r.preset = nil
         r.lut = nil
         return r

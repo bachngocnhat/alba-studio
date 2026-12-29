@@ -84,8 +84,11 @@ final class AppModel {
     var selection: Set<UUID> = []
     var focus: UUID?
     var editingDefaults = false { didSet { flush(); syncLive(); updateMarks() } }
-    var tool: Tool = .camera { didSet { if tool != .light { stopPicking() }; if tool != .effects { stopSpotting() }; previews.update(self) } }
+    var tool: Tool = .camera { didSet { if tool != .light { stopPicking(); stopChoosing() }; if tool != .effects { stopSpotting() }; previews.update(self) } }
     let previews = PresetPreviews()
+    /// Subjects are being chosen by clicking the photo.
+    var choosing = false { didSet { if choosing != oldValue { updateMarks(); draw(fast: false) } } }
+    @ObservationIgnored var partsCache: (data: Data, parts: SubjectParts)?
     var picking = false { didSet { updateMarks() } }
     var spotting = false { didSet { updateMarks() } }
     var spotSize = 50.0 { didSet { updateMarks() } }
@@ -130,7 +133,7 @@ final class AppModel {
     var sharpening = false
     var histogram = Histogram()
     var savedSessions: [URL] = []
-    var thumbnails: [UUID: CGImage] = [:]
+    let thumbnails = ThumbStore()
     var broken: Set<UUID> = []
     var toast: String?
     var watching: URL?
@@ -149,6 +152,9 @@ final class AppModel {
     var clipboard: EditSettings?
     var pasteWarning = false
     var presets: [Preset] = []
+    private(set) var favorites: Set<String> = []
+    private(set) var matching = false
+    private(set) var learning = false
     var frames: [FrameTemplate] = []
     var theme: Theme { didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme"); NSApp.appearance = theme.appearance } }
     var language: Language {
@@ -212,6 +218,7 @@ final class AppModel {
         let last = root == nil ? d.string(forKey: "lastSession") : nil
         session = Self.startingSession(after: last.flatMap { try? Session.load(URL(fileURLWithPath: $0)) }, in: library)
         presets = presetStore.all
+        favorites = presetStore.favorites
         frames = frameStore.templates
         localizePatterns()
         focus = session.photos.last?.id
@@ -265,6 +272,9 @@ final class AppModel {
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
         }
         camera.onError = { [weak self] in self?.say($0) }
+        camera.onFound = { [pipeline] make, model in
+            DispatchQueue.global(qos: .utility).async { pipeline.warmUp(WarmUp.Camera(make: make, model: model)) }
+        }
         camera.start()
         output.start(model: self)
         engine.onReport = { [weak self] channel, report in
@@ -290,8 +300,9 @@ final class AppModel {
             guard !shift else { return false }
             switch key {
             case 53:
-                guard picking || spotting else { return false }
+                guard picking || spotting || choosing else { return false }
                 stopPicking()
+                stopChoosing()
                 stopSpotting()
             case 0:
                 guard !session.photos.isEmpty else { return false }
@@ -311,20 +322,28 @@ final class AppModel {
         }
         canvas.onPick = { [weak self] p in
             guard let self else { return }
-            if spotting { mark(at: p) } else { pick(at: p) }
+            if choosing { choose(at: p) } else if spotting { mark(at: p) } else { pick(at: p) }
         }
         canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1) }
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
         canvas.onAttach = { [weak self] in self?.draw(fast: false) }
+        pipeline.warmUp(library)
         reloadSavedSessions()
         session.photos.forEach { refreshThumbnail($0.id) }
-        session.photos.filter { $0.analysis?.needsFaces != false }.forEach { inspect($0.id) }
+        session.photos.filter { $0.analysis?.needsUpdate != false }.forEach { inspect($0.id) }
         refresh()
     }
 
-    var photo: Photo? { focus.flatMap { id in session.photos.first { $0.id == id } } }
-    func index(_ id: UUID) -> Int? { session.photos.firstIndex { $0.id == id } }
+    var photo: Photo? { focus.flatMap(index).map { session.photos[$0] } }
+    @ObservationIgnored private var places: [UUID: Int] = [:]
+
+    /// Asked many times per redraw, so positions are remembered and only searched again when they moved.
+    func index(_ id: UUID) -> Int? {
+        if let i = places[id], session.photos.indices.contains(i), session.photos[i].id == id { return i }
+        places = Dictionary(session.photos.indices.map { (session.photos[$0].id, $0) }) { a, _ in a }
+        return places[id]
+    }
     var targets: [UUID] { selection.isEmpty ? (focus.map { [$0] } ?? []) : session.photos.map(\.id).filter(selection.contains) }
     var usesDefaults: Bool { editingDefaults || photo == nil }
     var settings: EditSettings { live.settings }
@@ -339,8 +358,8 @@ final class AppModel {
             let changes = pending
             pending = [:]
             var photos = session.photos
-            for i in photos.indices {
-                guard let s = changes[photos[i].id] else { continue }
+            for (id, s) in changes {
+                guard let i = index(id) else { continue }
                 photos[i].settings = s
                 photos[i].edited = true
             }
@@ -464,7 +483,7 @@ final class AppModel {
 
     private func frame(_ p: Photo, fast: Bool) -> LiveFrame {
         LiveFrame(photo: p.id, url: p.url, request: request(pending[p.id] ?? p.settings, p.analysis, p.info), baseSize: previewSize,
-                  original: showOriginal || holdOriginal, compare: compare, split: canvas.split, clipping: showClipping, fast: fast, actualSize: actualSize, zoom: zoomScale, center: viewCenter)
+                  original: showOriginal || holdOriginal, compare: compare, split: canvas.split, clipping: showClipping, choosing: choosing, fast: fast, actualSize: actualSize, zoom: zoomScale, center: viewCenter)
     }
 
     private func draw(fast: Bool) {
@@ -484,6 +503,10 @@ final class AppModel {
             broken.insert(r.photo)
             return
         }
+        guard r.drawn else {
+            if let h = r.histogram { histogram = h }
+            return
+        }
         frameCount += 1
         if broken.contains(r.photo) { broken.remove(r.photo) }
         if !hasFrame { hasFrame = true }
@@ -500,10 +523,30 @@ final class AppModel {
             histogram = Histogram()
             return
         }
+        if choosing && subjectParts == nil { choosing = false }
         draw(fast: false)
         refreshOutput()
         previews.update(self)
+        prepareNeighbors()
     }
+
+    @ObservationIgnored private var neighborTask: Task<Void, Never>?
+    @ObservationIgnored private var preparedFor: UUID?
+
+    /// Opens the photos next to this one in the background, so stepping to them is instant.
+    private func prepareNeighbors() {
+        guard !grid, let focus, preparedFor != focus, let i = index(focus) else { return }
+        neighborTask?.cancel()
+        neighborTask = Task {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            preparedFor = focus
+            let from = lastStep < 0 ? [-1, 1, -2] : [1, -1, 2]
+            engine.prepare(from.compactMap { session.photos.indices.contains(i + $0) ? session.photos[i + $0].url : nil }, baseSize: previewSize)
+        }
+    }
+
+    @ObservationIgnored private var lastStep = 1
 
     func refreshOutput() {
         guard output.isOn, output.mode == .latest, let last = session.photos.last, last.id != focus else { return }
@@ -511,6 +554,7 @@ final class AppModel {
         f.original = false
         f.compare = .off
         f.clipping = false
+        f.choosing = false
         f.actualSize = false
         engine.submit(f, to: .output)
     }
@@ -531,17 +575,41 @@ final class AppModel {
         guard let i = index(id) else { return }
         let folder = session.folder
         pipeline.inspect(session.photos[i].url) { [weak self] info, analysis in
-            guard let self, session.folder == folder, let i = index(id) else { return }
-            session.photos[i].info = info
-            if var old = session.photos[i].analysis {
-                old.faces = analysis?.faces ?? []
-                session.photos[i].analysis = old
-            } else { session.photos[i].analysis = analysis }
-            if analysis == nil { broken.insert(id) }
-            refreshThumbnail(id)
-            if focus == id { refresh() } else { refreshOutput() }
-            saveSoon()
+            guard let self, session.folder == folder else { return }
+            arrived.append((id, info, analysis))
+            if arrived.count == 1 {
+                Task {
+                    // Photos come in bursts. Taking them together keeps the window responsive.
+                    if self.focus != id { try? await Task.sleep(nanoseconds: 90_000_000) }
+                    self.takeArrived()
+                }
+            }
         }
+    }
+
+    @ObservationIgnored private var arrived: [(id: UUID, info: PhotoInfo, analysis: PhotoAnalysis?)] = []
+
+    private func takeArrived() {
+        let new = arrived
+        arrived = []
+        guard !new.isEmpty else { return }
+        var photos = session.photos, shown = false
+        for (id, info, analysis) in new {
+            guard let i = index(id) else { continue }
+            photos[i].info = info
+            if var old = photos[i].analysis {
+                old.faces = analysis?.faces ?? []
+                old.subject = analysis?.subject ?? Data()
+                old.parts = analysis?.parts ?? Data()
+                photos[i].analysis = old
+            } else { photos[i].analysis = analysis }
+            if analysis == nil { broken.insert(id) }
+            if focus == id { shown = true }
+        }
+        session.photos = photos
+        new.forEach { refreshThumbnail($0.id) }
+        if shown { refresh() } else { refreshOutput() }
+        saveSoon()
     }
 
     func receive(_ name: String, _ source: PhotoSource, place: (URL) throws -> Void) {
@@ -610,7 +678,13 @@ final class AppModel {
     private func add(_ photos: [Photo], select: Bool) {
         flush()
         session.photos += photos
-        photos.forEach { inspect($0.id) }
+        for p in photos {
+            pipeline.placeholder(p.url) { [weak self] image in
+                guard let self, index(p.id) != nil, thumbnails[p.id] == nil else { return }
+                thumbnails[p.id] = image
+            }
+            inspect(p.id)
+        }
         if select, let last = photos.last {
             focus = last.id
             selection = photos.count > 1 ? Set(photos.map(\.id)) : [last.id]
@@ -696,10 +770,19 @@ final class AppModel {
 
     var presetGroups: [(String, [Preset])] {
         var out: [(String, [Preset])] = []
-        for p in presets {
+        let pinned = presets.filter { favorites.contains($0.id) }
+        if !pinned.isEmpty { out.append((tr("Yêu thích", "Favorites"), pinned)) }
+        for p in presets where !favorites.contains(p.id) {
             if let i = out.firstIndex(where: { $0.0 == p.groupTitle }) { out[i].1.append(p) } else { out.append((p.groupTitle, [p])) }
         }
         return out
+    }
+
+    func toggleFavorite(_ id: String) {
+        do {
+            try presetStore.setFavorite(id, !favorites.contains(id))
+            favorites = presetStore.favorites
+        } catch { say(error.localizedDescription) }
     }
 
     func choosePreset(_ id: String?) { edit("preset") { $0.presetID = id; $0.presetAmount = 1 } }
@@ -771,19 +854,20 @@ final class AppModel {
 
     func step(_ delta: Int) {
         guard let i = focus.flatMap(index), session.photos.indices.contains(i + delta) else { return }
+        lastStep = delta
         select(session.photos[i + delta].id)
     }
 
     func selectAll() { selection = Set(session.photos.map(\.id)) }
 
-    private func snapshot(_ key: String) {
+    private func snapshot(_ key: String, _ ids: [UUID]? = nil) {
         let now = Date()
         if let last = undoStack.last, last.key == key, now.timeIntervalSince(last.time) < 0.8 {
             undoStack[undoStack.count - 1].time = now
             return
         }
         flush()
-        undoStack.append((key, now, Dictionary(uniqueKeysWithValues: targets.compactMap { id in index(id).map { (id, session.photos[$0].settings) } }), session.defaults))
+        undoStack.append((key, now, Dictionary(uniqueKeysWithValues: (ids ?? targets).compactMap { id in index(id).map { (id, session.photos[$0].settings) } }), session.defaults))
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []
     }
@@ -822,11 +906,12 @@ final class AppModel {
             live.settings = d
         } else {
             let chosen = only.map { Set([$0]) } ?? (selection.isEmpty ? Set([focus].compactMap { $0 }) : selection)
-            for p in session.photos where chosen.contains(p.id) {
-                var s = pending[p.id] ?? p.settings
+            for id in chosen {
+                guard let i = index(id) else { continue }
+                var s = pending[id] ?? session.photos[i].settings
                 change(&s)
-                pending[p.id] = s
-                if p.id == focus { live.settings = s }
+                pending[id] = s
+                if id == focus { live.settings = s }
             }
             draw(fast: true)
         }
@@ -862,6 +947,7 @@ final class AppModel {
         clipboard = photo?.settings
         clipboard?.balance?.automatic = false
         clipboard?.spots = []
+        clipboard?.skipped = []
         say(tr("Đã chép chỉnh sửa. Chọn ảnh khác rồi bấm Dán.", "Edits copied. Select other photos and choose Paste."))
     }
 
@@ -873,12 +959,62 @@ final class AppModel {
             return
         }
         edit("paste\(Date())") { s in
-            let angle = s.manualAngle, mode = s.levelMode, spots = s.spots
+            let angle = s.manualAngle, mode = s.levelMode, spots = s.spots, skipped = s.skipped
             s = c
             s.spots = spots
+            s.skipped = skipped
             if c.levelMode == .manual { s.levelMode = mode; s.manualAngle = angle }
         }
         flush()
+    }
+
+    var canMatch: Bool { photo != nil && selection.count > 1 && !matching }
+
+    /// Gives the other selected photos the light and color of the one being viewed.
+    func matchSelected() {
+        flush()
+        guard canMatch, let model = photo else { return }
+        let others = session.photos.filter { selection.contains($0.id) && $0.id != model.id }
+        guard model.analysis != nil, others.allSatisfy({ $0.analysis != nil || broken.contains($0.id) }) else {
+            return say(tr("Đang phân tích ảnh, hãy thử lại sau vài giây", "Still analyzing the photos. Try again in a few seconds"))
+        }
+        let goal = request(model.settings, model.analysis, model.info), goalSkin = LookMatcher.skin(model.analysis, model.settings)
+        let jobs = others.filter { $0.analysis != nil }.map { p in
+            let s = LookMatcher.look(of: model.settings, on: p.settings)
+            return (photo: p, request: request(s, p.analysis, p.info), skin: goalSkin == nil ? nil : LookMatcher.skin(p.analysis, s))
+        }
+        let pipeline = pipeline, url = model.url, folder = session.folder
+        matching = true
+        Task {
+            let done = await Task.detached(priority: .userInitiated) { () -> [(Photo, EditSettings, Bool)] in
+                let context = pipeline.renderer.context
+                let whole = jobs.contains { $0.skin == nil } ? (try? pipeline.small(url)).map { LookMatcher.whole($0, context: context) } : nil
+                return jobs.compactMap { job in
+                    autoreleasepool {
+                        if let skin = job.skin, let goalSkin { return (job.photo, LookMatcher.match(job.request, skin, to: goal, goalSkin), true) }
+                        guard let whole, let small = try? pipeline.small(job.photo.url) else { return nil }
+                        return (job.photo, LookMatcher.match(job.request, LookMatcher.whole(small, context: context), to: goal, whole), false)
+                    }
+                }
+            }.value
+            matching = false
+            flush()
+            // Photos edited or removed while this was running are left alone.
+            let fresh = done.filter { d in session.folder == folder && index(d.0.id).map { session.photos[$0].settings == d.0.settings } == true }
+            guard !fresh.isEmpty else { return say(tr("Không khớp được ảnh nào", "No photos could be matched")) }
+            snapshot("match\(Date())", fresh.map(\.0.id))
+            for (p, s, _) in fresh {
+                guard let i = index(p.id) else { continue }
+                session.photos[i].settings = s
+                session.photos[i].edited = true
+                refreshThumbnail(p.id)
+            }
+            refresh()
+            saveSoon()
+            let plain = fresh.filter { !$0.2 }.count
+            say(plain == 0 ? tr("Đã khớp \(fresh.count) ảnh theo ảnh đang xem", "Photos matched to this one: \(fresh.count)")
+                : tr("Đã khớp \(fresh.count) ảnh. \(plain) ảnh không so được màu da nên chỉ khớp màu preset và độ sáng.", "Photos matched: \(fresh.count). \(plain) had no skin to compare, so only the look and brightness were matched."))
+        }
     }
 
     func toggleCompare(_ mode: CompareMode) {
@@ -901,6 +1037,7 @@ final class AppModel {
         s.crop.offsetY = 0
         s.balance?.automatic = false
         s.spots = []
+        s.skipped = []
         return s
     }
 
@@ -919,7 +1056,7 @@ final class AppModel {
         let ids = Set(targets)
         let next = focus.flatMap(index).flatMap { i in session.photos[(i + 1)...].first { !ids.contains($0.id) }?.id }
         session.photos.removeAll { ids.contains($0.id) }
-        ids.forEach { thumbnails[$0] = nil }
+        ids.forEach { thumbnails.remove($0) }
         focus = next ?? session.photos.last?.id
         selection = focus.map { [$0] } ?? []
         refresh()
@@ -946,6 +1083,36 @@ final class AppModel {
         }
         presets = presetStore.all
         if ok > 0 { say(last?.ignored.isEmpty == false && ok == 1 ? tr("Đã nhập \(last!.name). Bỏ qua: \(last!.ignoredTitles.joined(separator: ", "))", "Imported \(last!.name). Skipped: \(last!.ignoredTitles.joined(separator: ", "))") : tr("Đã nhập \(ok) preset", "Presets imported: \(ok)")) }
+    }
+
+    func learnPreset() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.allowedContentTypes = [.image]
+        p.message = tr("Chọn một hoặc nhiều ảnh có cùng kiểu màu bạn thích. Càng nhiều ảnh, preset càng sát.", "Choose one or more photos that share the look you like. More photos give a closer preset.")
+        p.prompt = tr("Tạo preset", "Create Preset")
+        if p.runModal() == .OK { learnPreset(from: p.urls) }
+    }
+
+    func learnPreset(from urls: [URL]) {
+        guard !learning, let first = urls.first else { return }
+        learning = true
+        let context = pipeline.renderer.context
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> (Adjustments?, Int) in
+                let samples = urls.prefix(60).compactMap { u in autoreleasepool { (try? ImageLoader.load(u, maxPixel: 400)).map { SampleLook.pixels($0, context: context) } } }
+                return (SampleLook.adjustments(from: samples), samples.count)
+            }.value
+            learning = false
+            guard let a = result.0 else { return say(tr("Không đọc được ảnh mẫu nào", "None of the sample photos could be read")) }
+            let new = Preset(name: tr("Theo mẫu \(first.deletingPathExtension().lastPathComponent)", "From \(first.deletingPathExtension().lastPathComponent)"), adjustments: a)
+            do {
+                try presetStore.save(new)
+                presets = presetStore.all
+                if photo != nil { choosePreset(new.id); presetSteps += 1 }
+                say(tr("Đã tạo preset từ \(result.1) ảnh mẫu. Bấm chuột phải để đổi tên.", "Preset created from \(result.1) sample photos. Right-click it to rename."))
+            } catch { say(error.localizedDescription) }
+        }
     }
 
     func savePreset(named name: String) {
@@ -977,6 +1144,7 @@ final class AppModel {
     func delete(_ preset: Preset) {
         flush()
         try? presetStore.delete(preset.id)
+        favorites = presetStore.favorites
         presets = presetStore.all
         if session.defaults.presetID == preset.id { session.defaults.presetID = nil }
         for i in session.photos.indices where session.photos[i].settings.presetID == preset.id {
@@ -1028,7 +1196,8 @@ final class AppModel {
         mark = SessionMark(s)
         localizePatterns()
         reloadSavedSessions()
-        thumbnails = [:]
+        thumbnails.removeAll()
+        arrived = []
         broken = []
         undoStack = []
         redoStack = []
@@ -1038,7 +1207,7 @@ final class AppModel {
         selection = focus.map { [$0] } ?? []
         save()
         s.photos.forEach { refreshThumbnail($0.id) }
-        s.photos.filter { $0.analysis?.needsFaces != false }.forEach { inspect($0.id) }
+        s.photos.filter { $0.analysis?.needsUpdate != false }.forEach { inspect($0.id) }
         refresh()
     }
 

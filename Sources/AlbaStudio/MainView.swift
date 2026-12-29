@@ -265,51 +265,6 @@ struct Viewer: View {
     }
 }
 
-struct Thumb: View {
-    @Environment(AppModel.self) private var model
-    let photo: Photo
-    var height: CGFloat
-    var body: some View {
-        let selected = model.selection.contains(photo.id), focused = model.focus == photo.id
-        ZStack {
-            Color(nsColor: .controlBackgroundColor)
-            if let t = model.thumbnails[photo.id] {
-                Image(decorative: t, scale: 1).resizable().aspectRatio(contentMode: .fit).padding(4)
-            } else if model.broken.contains(photo.id) {
-                Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
-            } else { ProgressView().controlSize(.small) }
-        }
-        .frame(height: height)
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 3) {
-                if photo.needsLevelReview { badge("level", tr("Chưa chắc đường chân trời, hãy xem lại", "Horizon is uncertain, please check")) }
-                if photo.backup == .failed { badge("externaldrive.badge.xmark", tr("Sao lưu lỗi", "Backup failed")) }
-                if photo.edited { badge("pencil", tr("Đã sửa riêng", "Edited")) }
-            }.padding(5)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 5))
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Brand.primary : .clear, lineWidth: focused ? 3 : 1.5))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            let f = NSEvent.modifierFlags
-            model.select(photo.id, command: f.contains(.command), shift: f.contains(.shift))
-        }
-        .contextMenu {
-            Button(tr("Chép chỉnh sửa", "Copy Edits")) { model.select(photo.id); model.copyEdits() }
-            Button(tr("Dán chỉnh sửa", "Paste Edits")) { if !model.selection.contains(photo.id) { model.select(photo.id) }; model.pasteEdits() }.disabled(model.clipboard == nil)
-            Divider()
-            Button(tr("Hiện file gốc trong Finder", "Show Original File in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) }
-            Button(tr("Bỏ khỏi phiên", "Remove from Session")) { if !model.selection.contains(photo.id) { model.select(photo.id) }; model.removeSelected() }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(photo.name)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-    private func badge(_ icon: String, _ help: String) -> some View {
-        Image(systemName: icon).font(.system(size: 9, weight: .bold)).padding(4).background(.regularMaterial, in: Circle()).help(help)
-    }
-}
-
 struct Filmstrip: View {
     @Environment(AppModel.self) private var model
     var body: some View {

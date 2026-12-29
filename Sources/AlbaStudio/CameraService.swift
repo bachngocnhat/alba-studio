@@ -63,6 +63,8 @@ final class CameraService: NSObject {
 
     @ObservationIgnored var onFile: ((String, Data) -> Void)?
     @ObservationIgnored var onDownloaded: ((String, URL) -> Void)?
+    /// The make and model, told as soon as the cable is in and before the first shot.
+    @ObservationIgnored var onFound: ((String, String) -> Void)?
     @ObservationIgnored var onError: ((String) -> Void)?
 
     @ObservationIgnored private let browser = ICDeviceBrowser()
@@ -136,6 +138,7 @@ final class CameraService: NSObject {
             status.firmware = info.version
         }
         if device.batteryLevelAvailable { status.battery = Int(device.batteryLevel) }
+        onFound?(Int(device.usbVendorID) == Self.sonyVendor ? "SONY" : status.maker, status.model)
         guard Int(device.usbVendorID) == Self.sonyVendor else {
             state = .ready
             return

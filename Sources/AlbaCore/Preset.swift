@@ -122,6 +122,7 @@ public enum XMPPreset {
 public final class PresetStore {
     public let folder: URL
     public private(set) var custom: [Preset] = []
+    public private(set) var favorites: Set<String> = []
     private var luts: [String: CubeLUT] = [:]
     private let lock = NSLock()
 
@@ -129,9 +130,11 @@ public final class PresetStore {
         self.folder = folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: index), let list = try? JSONDecoder().decode([Preset].self, from: data) { custom = list }
+        if let data = try? Data(contentsOf: favoriteFile), let list = try? JSONDecoder().decode(Set<String>.self, from: data) { favorites = list }
     }
 
     private var index: URL { folder.appendingPathComponent("presets.json") }
+    private var favoriteFile: URL { folder.appendingPathComponent("favorites.json") }
     public var all: [Preset] { custom + Preset.builtIns }
     public func preset(_ id: String?) -> Preset? { id.flatMap { i in all.first { $0.id == i } } }
 
@@ -149,6 +152,14 @@ public final class PresetStore {
         if let f = custom[i].lutFile { try? FileManager.default.removeItem(at: folder.appendingPathComponent(f)) }
         custom.remove(at: i)
         try persist()
+        if favorites.contains(id) { try setFavorite(id, false) }
+    }
+
+    public func setFavorite(_ id: String, _ on: Bool) throws {
+        var next = favorites
+        if on { next.insert(id) } else { next.remove(id) }
+        try JSONEncoder().encode(next).write(to: favoriteFile, options: .atomic)
+        favorites = next
     }
 
     @discardableResult

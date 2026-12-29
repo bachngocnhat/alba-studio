@@ -5,13 +5,37 @@ import AlbaCore
 final class RenderPipeline {
     let renderer = Renderer()
     private let work = OperationQueue()
+    private let quick = OperationQueue()
     private let lock = NSLock()
     private var smalls: [String: CIImage] = [:]
     private var smallOrder: [String] = []
+    private var warmed: Set<WarmUp.Camera> = []
 
     init() {
         work.maxConcurrentOperationCount = 3
         work.qualityOfService = .userInitiated
+        quick.maxConcurrentOperationCount = 2
+        quick.qualityOfService = .userInitiated
+    }
+
+    /// The camera's own small picture, shown until the real thumbnail is ready.
+    func placeholder(_ url: URL, done: @escaping (CGImage) -> Void) {
+        quick.addOperation {
+            if let image = autoreleasepool(invoking: { EmbeddedPreview.image(url) }) { DispatchQueue.main.async { done(image) } }
+        }
+    }
+
+    /// Each camera model once, as soon as it is known that its photos may come.
+    func warmUp(_ camera: WarmUp.Camera) {
+        lock.lock()
+        let new = warmed.insert(camera).inserted
+        lock.unlock()
+        if new { WarmUp.raw(camera) }
+    }
+
+    func warmUp(_ library: URL) {
+        DispatchQueue.global(qos: .utility).async { [self] in WarmUp.cameras(in: library).forEach(warmUp) }
+        DispatchQueue.global(qos: .utility).async { [renderer] in WarmUp.filters(renderer) }
     }
 
     func small(_ url: URL) throws -> CIImage {
