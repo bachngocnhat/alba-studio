@@ -69,7 +69,7 @@ public enum WarmUp {
 
     /// Compiles the app's own filters and loads the Vision models.
     public static func filters(_ renderer: Renderer) {
-        _ = (SkinSmoother.ready, FaceDetailer.ready, SubjectLight.ready, NoiseReducer.ready)
+        _ = (SkinSmoother.ready, FaceDetailer.ready, SubjectLight.ready, NoiseReducer.ready, BrushLight.ready)
         let base = CIImage(color: CIColor(red: 0.3, green: 0.3, blue: 0.3)).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 480))
         _ = Analyzer.analyze(base, context: renderer.context)
     }

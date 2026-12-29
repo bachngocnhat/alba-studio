@@ -12,6 +12,7 @@ extension AppModel {
         guard canBalance else { return }
         stopPicking()
         stopChoosing()
+        stopBrushing()
         grid = false
         showOriginal = false
         compare = .off
@@ -46,8 +47,10 @@ extension AppModel {
     }
 
     func updateMarks() {
-        let on = spotting && canBalance
-        canvas.picking = picking || choosing || on
+        let on = spotting && canBalance, paint = brushing && canBalance
+        canvas.picking = picking || choosing || on || paint
+        canvas.paintRadius = paint ? brush.points : 0
+        canvas.erasing = brush.erasing
         guard on, let p = photo, p.info.width > 0, p.info.height > 0 else {
             canvas.brush = 0
             canvas.marks = []

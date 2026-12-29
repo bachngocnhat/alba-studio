@@ -490,6 +490,112 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(LookMatcher.look(of: s, on: EditSettings()).skipped, [])
     }
 
+    func testBrushStrokesKeepTheirPlaceAndOldSessionsOpen() throws {
+        var s = BrushStroke(radius: 0.05)
+        let points = [CGPoint(x: 0, y: 1), CGPoint(x: 0.25, y: 0.7), CGPoint(x: -0.2, y: 1.3)]
+        points.forEach { s.append($0) }
+        XCTAssertEqual(s.count, 3)
+        for (i, p) in points.enumerated() { XCTAssertEqual(s[i].x, p.x, accuracy: 0.0001); XCTAssertEqual(s[i].y, p.y, accuracy: 0.0001) }
+        var area = BrushArea(), e = EditSettings()
+        area.strokes = [s]
+        area.exposure = 1
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(e), as: UTF8.self).contains("brushed"))
+        e.areas = [area]
+        let back = try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(e))
+        XCTAssertEqual(back.areas, [area])
+        XCTAssertEqual(back.areas[0].strokes[0][1].x, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(LookMatcher.look(of: e, on: EditSettings()).areas, [])
+        XCTAssertEqual(LookMatcher.look(of: EditSettings(), on: e).areas, [area])
+    }
+
+    /// Reads a mask back. The first row is the top of the photo.
+    private func gray(_ i: CIImage) -> [UInt8] {
+        let w = Int(i.extent.width), h = Int(i.extent.height)
+        var out = [UInt8](repeating: 0, count: w * h)
+        renderer.context.render(i, toBitmap: &out, rowBytes: w, bounds: i.extent, format: .R8, colorSpace: nil)
+        return out
+    }
+
+    func testDrawingOnGivesTheSameMaskAsDrawingAtOnce() throws {
+        let size = CGSize(width: 3000, height: 2000), slow = BrushPainter(), fast = BrushPainter()
+        var area = BrushArea()
+        for (n, erase) in [false, true, false].enumerated() {
+            area.strokes.append(BrushStroke(erase: erase, radius: 0.03 + Double(n) * 0.01, softness: Double(n) * 0.4))
+            for i in 0..<14 {
+                area.strokes[n].append(CGPoint(x: 0.2 + Double(i) * 0.04, y: 0.5 + sin(Double(i + n * 3)) * 0.1))
+                XCTAssertNotNil(slow.mask(area, guide: nil, size: size))
+            }
+        }
+        let a = gray(try XCTUnwrap(slow.mask(area, guide: nil, size: size))), b = gray(try XCTUnwrap(fast.mask(area, guide: nil, size: size)))
+        XCTAssertEqual(a, b)
+        XCTAssertTrue(a.contains(255) && a.contains(0))
+        // Undo and then drawing something else must not leave anything behind.
+        var less = area
+        less.strokes.removeLast()
+        XCTAssertEqual(gray(try XCTUnwrap(slow.mask(less, guide: nil, size: size))), gray(try XCTUnwrap(BrushPainter().mask(less, guide: nil, size: size))))
+        // Only erasing, or no strokes at all, is no mask.
+        less.strokes.removeAll { !$0.erase }
+        XCTAssertNil(slow.mask(less, guide: nil, size: size))
+    }
+
+    func testBrushChangesOnlyThePaintedPart() throws {
+        XCTAssertTrue(BrushLight.ready)
+        let base = CIImage(color: CIColor(red: 0.2, green: 0.12, blue: 0.1, colorSpace: ImageLoader.linearSpace)!).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 400))
+        var s = EditSettings(), area = BrushArea()
+        s.autoEnabled = false
+        area.strokes = [BrushStroke(radius: 0.08, softness: 0.2)]
+        area.strokes[0].append(CGPoint(x: 0.25, y: 0.75))
+        func at(_ x: Double, _ y: Double, _ s: EditSettings, zoom: CGFloat = 1) -> SIMD4<Float> {
+            let image = renderer.develop(base, RenderRequest(settings: s, analysis: PhotoAnalysis()))
+            return Analyzer.pixels(image.cropped(to: CGRect(x: x * 600 - 4, y: y * 400 - 4, width: 8, height: 8)), longEdge: 8, context: renderer.context)[27]
+        }
+        s.areas = [area]
+        let plain = at(0.25, 0.75, s)
+        func inside(_ change: (inout BrushArea) -> Void) -> SIMD4<Float> {
+            var a = area, t = s
+            change(&a)
+            t.areas = [a]
+            XCTAssertEqual(at(0.75, 0.25, t).x, plain.x, accuracy: 0.001)
+            XCTAssertEqual(at(0.25, 0.25, t).x, plain.x, accuracy: 0.001)
+            return at(0.25, 0.75, t)
+        }
+        XCTAssertEqual(inside { $0.exposure = 1 }.x, plain.x * 2, accuracy: 0.02)
+        let warm = inside { $0.temperature = 60 }
+        XCTAssertGreaterThan(warm.x / warm.z, plain.x / plain.z * 1.2)
+        let gray = inside { $0.saturation = -100 }
+        XCTAssertEqual(gray.x, gray.z, accuracy: 0.004)
+        XCTAssertLessThan(inside { $0.contrast = 60 }.y, plain.y)
+        // The same colors as the matching sliders for the whole photo.
+        var whole = s
+        whole.areas = []
+        whole.manual.temperature = 60
+        XCTAssertEqual(warm.x, at(0.25, 0.75, whole).x, accuracy: 0.01)
+        XCTAssertEqual(warm.z, at(0.25, 0.75, whole).z, accuracy: 0.01)
+    }
+
+    func testBrushFollowsTheColorUnderIt() throws {
+        // Red on the left, gray on the right, painted down the red side with a brush that reaches over.
+        let red = CIImage(color: CIColor(red: 0.3, green: 0.05, blue: 0.05, colorSpace: ImageLoader.linearSpace)!).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 800))
+        let base = red.composited(over: CIImage(color: CIColor(red: 0.2, green: 0.2, blue: 0.2, colorSpace: ImageLoader.linearSpace)!).cropped(to: CGRect(x: 0, y: 0, width: 1200, height: 800)))
+        let guide = try XCTUnwrap(Analyzer.brushGuide(base, Adjustments(), context: renderer.context))
+        XCTAssertLessThan(guide.count, 400_000)
+        var area = BrushArea(), free = BrushArea()
+        area.strokes = [BrushStroke(radius: 0.2, softness: 0, snap: true)]
+        free.strokes = [BrushStroke(radius: 0.2, softness: 0)]
+        for y in [0.2, 0.8] { area.strokes[0].append(CGPoint(x: 0.4, y: y)); free.strokes[0].append(CGPoint(x: 0.4, y: y)) }
+        let painter = BrushPainter(), size = base.extent.size
+        func value(_ a: BrushArea, _ x: Double) throws -> UInt8 {
+            let m = try XCTUnwrap(painter.mask(a, guide: guide, size: size)), w = Int(m.extent.width)
+            return gray(m)[Int(m.extent.height) / 2 * w + Int(x * Double(w))]
+        }
+        XCTAssertGreaterThan(try value(area, 0.45), 240)
+        XCTAssertLessThan(try value(area, 0.55), 10)
+        XCTAssertEqual(try value(free, 0.55), 255)
+        // Without the small picture it still paints, just without matching.
+        XCTAssertNotNil(BrushPainter().mask(area, guide: nil, size: size))
+        XCTAssertNotNil(BrushPainter().mask(area, guide: Data([1, 2, 3]), size: size))
+    }
+
     func testWarmUpFindsRecentCameras() throws {
         XCTAssertTrue(WarmUp.raw(WarmUp.Camera(make: "Alba", model: "Test")))
         let library = temp.appendingPathComponent("library")

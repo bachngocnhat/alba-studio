@@ -14,6 +14,7 @@ struct LiveFrame {
     var split: CGFloat = 0.5
     var clipping = false
     var choosing = false
+    var marked: UUID?
     var fast = false
     var actualSize = false
     var zoom: CGFloat = 1
@@ -299,6 +300,7 @@ final class LiveEngine {
         if target == .main && frame.original { return base }
         var marked = target == .main && frame.clipping ? renderer.clipping(developed) : developed
         if target == .main && frame.choosing { marked = renderer.subjectsMarked(marked, frame.request, size: size ?? base.extent.size) }
+        if target == .main, let area = frame.marked { marked = renderer.areaMarked(marked, base, frame.request, area, size: size ?? base.extent.size) }
         return renderer.framed(marked, frame.request, fast: frame.fast)
     }
 
@@ -430,6 +432,12 @@ final class PhotoCanvas: NSView {
     }
     private let circles = CAShapeLayer()
     var marks: [Mark] = [] { didSet { if marks != oldValue { updateCircles() } } }
+    enum Paint { case began, moved, ended }
+    /// Radius in points of the painting brush. Zero when nothing is being painted.
+    var paintRadius: CGFloat = 0 { didSet { if paintRadius != oldValue { showBrush() } } }
+    var erasing = false { didSet { if erasing != oldValue { showBrush() } } }
+    var onPaint: ((CGPoint, Paint, Bool) -> Void)?
+    private var painting = false
     var brush: CGFloat = 0 { didSet { if brush != oldValue { showBrush() } } }
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
     private(set) var imageRect = CGRect.zero { didSet { if brush > 0, imageRect.width != oldValue.width { showBrush() } } }
@@ -492,15 +500,25 @@ final class PhotoCanvas: NSView {
     private func showBrush() {
         guard let window else { return }
         window.invalidateCursorRects(for: self)
-        guard picking, brush > 0, window.isKeyWindow, let content = window.contentView else { return }
+        guard picking, brush > 0 || paintRadius > 0, window.isKeyWindow, let content = window.contentView else { return }
         let p = window.mouseLocationOutsideOfEventStream
         if content.hitTest(content.superview?.convert(p, from: nil) ?? p) === self { brushCursor.set() }
     }
 
     private var brushCursor: NSCursor {
-        let r = min(max(brush * imageRect.width / scale, 3), 256), side = ceil(r * 2 + 4)
+        let paints = paintRadius > 0, erases = paints && (erasing || NSEvent.modifierFlags.contains(.option))
+        let r = min(max(paints ? paintRadius : brush * imageRect.width / scale, 3), 256), side = ceil(r * 2 + 4)
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             let path = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            if paints {
+                // A plus or minus tells painting from erasing.
+                path.move(to: NSPoint(x: rect.midX - 3, y: rect.midY))
+                path.line(to: NSPoint(x: rect.midX + 3, y: rect.midY))
+                if !erases {
+                    path.move(to: NSPoint(x: rect.midX, y: rect.midY - 3))
+                    path.line(to: NSPoint(x: rect.midX, y: rect.midY + 3))
+                }
+            }
             NSColor.black.withAlphaComponent(0.6).setStroke()
             path.lineWidth = 2.5
             path.stroke()
@@ -589,7 +607,7 @@ final class PhotoCanvas: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if picking { return addCursorRect(bounds, cursor: brush > 0 ? brushCursor : .crosshair) }
+        if picking { return addCursorRect(bounds, cursor: brush > 0 || paintRadius > 0 ? brushCursor : .crosshair) }
         if compare == .split { addCursorRect(NSRect(x: dividerX - 14, y: 0, width: 28, height: bounds.height), cursor: .resizeLeftRight) }
     }
 
@@ -657,6 +675,12 @@ final class PhotoCanvas: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if picking && paintRadius > 0 {
+            painting = true
+            // Every position counts for a smooth stroke, not one per frame.
+            NSEvent.isMouseCoalescingEnabled = false
+            return paint(event, .began)
+        }
         if picking {
             if brush > 0 { dragStart = event.locationInWindow } else { pick(event) }
             return
@@ -669,13 +693,21 @@ final class PhotoCanvas: NSView {
         dragStart = event.locationInWindow
     }
 
-    private func pick(_ event: NSEvent) {
-        guard imageRect.width > 1, imageRect.height > 1 else { return }
+    private func fraction(_ event: NSEvent) -> CGPoint? {
+        guard imageRect.width > 1, imageRect.height > 1 else { return nil }
         let p = convert(event.locationInWindow, from: nil)
-        onPick?(CGPoint(x: (p.x * scale - imageRect.minX) / imageRect.width, y: (p.y * scale - imageRect.minY) / imageRect.height))
+        return CGPoint(x: (p.x * scale - imageRect.minX) / imageRect.width, y: (p.y * scale - imageRect.minY) / imageRect.height)
     }
 
+    private func pick(_ event: NSEvent) { fraction(event).map { onPick?($0) } }
+
+    private func paint(_ event: NSEvent, _ phase: Paint) { fraction(event).map { onPaint?($0, phase, event.modifierFlags.contains(.option)) } }
+
+    /// The ⌥ key switches between painting and erasing, and the cursor shows which.
+    func modifiersChanged() { if paintRadius > 0 { showBrush() } }
+
     override func mouseDragged(with event: NSEvent) {
+        if painting { return paint(event, .moved) }
         if movingSplit { return moveSplit(event, ended: false) }
         if panning { return pan(event.deltaX, -event.deltaY) }
         guard let s = dragStart else { return }
@@ -683,6 +715,11 @@ final class PhotoCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if painting {
+            painting = false
+            NSEvent.isMouseCoalescingEnabled = true
+            return paint(event, .ended)
+        }
         if movingSplit {
             movingSplit = false
             if event.clickCount < 2 { onSplit?(split, true) }

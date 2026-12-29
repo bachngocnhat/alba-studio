@@ -16,6 +16,7 @@ extension AppModel {
         guard subjectParts != nil else { return }
         stopPicking()
         stopSpotting()
+        stopBrushing()
         grid = false
         showOriginal = false
         compare = .off

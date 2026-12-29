@@ -1,7 +1,7 @@
 import Foundation
 
 enum Shortcut: Equatable {
-    case tool(Tool), eyedropper, autoBalance, spots
+    case tool(Tool), eyedropper, autoBalance, spots, brush
 
     init?(_ code: UInt16, shift: Bool) {
         let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26]
@@ -9,6 +9,7 @@ enum Shortcut: Equatable {
         case (13, false): self = .eyedropper
         case (13, true): self = .autoBalance
         case (1, false): self = .spots
+        case (11, false): self = .brush
         case (_, false):
             guard let i = digits.firstIndex(of: code), i < Tool.allCases.count else { return nil }
             self = .tool(Tool.allCases[i])
@@ -31,6 +32,9 @@ extension AppModel {
         case .spots:
             if tool != .effects { tool = .effects }
             toggleSpotting()
+        case .brush:
+            if tool != .light { tool = .light }
+            toggleBrushing()
         }
     }
 }

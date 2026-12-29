@@ -72,12 +72,13 @@ public struct WhiteBalance: Equatable, Sendable {
 }
 
 extension RenderRequest {
-    public func sourcePoint(_ fraction: CGPoint, base: CGSize, renderer: Renderer) -> CGPoint? {
+    /// Nil outside the picture, unless `anywhere` is set.
+    public func sourcePoint(_ fraction: CGPoint, base: CGSize, renderer: Renderer, anywhere: Bool = false) -> CGPoint? {
         let g = geometry(for: base)
         let size = CGSize(width: max(g.size.width.rounded(.down), 1), height: max(g.size.height.rounded(.down), 1))
         let place = renderer.placement(size, self)
         let p = CGPoint(x: fraction.x * place.canvas.width - place.origin.x, y: fraction.y * place.canvas.height - place.origin.y)
-        guard CGRect(origin: .zero, size: size).contains(p) else { return nil }
+        guard anywhere || CGRect(origin: .zero, size: size).contains(p) else { return nil }
         return p.applying(g.transform.inverted())
     }
 }

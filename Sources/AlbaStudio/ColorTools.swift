@@ -8,6 +8,7 @@ extension AppModel {
         guard canBalance else { return }
         if picking { return stopPicking() }
         stopChoosing()
+        stopBrushing()
         grid = false
         showOriginal = false
         compare = .off

@@ -43,6 +43,10 @@ enum SelfCheck {
             Task { await onlySpots(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
         }
+        if env["ALBA_CHECK_ONLY"] == "brush" {
+            Task { await onlyBrush(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "panels" {
             Task { await onlyPanels(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -534,6 +538,14 @@ enum SelfCheck {
         expect("holding [ stops at the smallest", m.spotSize == 0)
         m.spotSize = size
         await press(1, "s", again: true)
+        await press(11, "b")
+        expect("B opens the brush and closes spot removal", m.brushing && !m.spotting && m.tool == .light)
+        let width = m.brush.size
+        await press(30, "]")
+        expect("brackets change the brush", m.brush.size == width + 5 && m.canvas.paintRadius > 0)
+        await press(53, "\u{1B}")
+        expect("Esc stops the brush", !m.brushing && m.canvas.paintRadius == 0)
+        await press(1, "s")
         expect("holding S does not flicker", m.spotting)
         await wait(0.3)
         shot(window, out.appendingPathComponent("1-spots.png"))
@@ -699,6 +711,175 @@ enum SelfCheck {
     }
 
     /// How the app feels with a full day of photos. Longest pause of the main thread per action.
+    private static func onlyBrush(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        await wait(1)
+        guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return print("FAIL no window") }
+        window.level = .floating
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        m.importFiles(files)
+        await until("photos added", 30) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        // The brush is tried on the first photo by name.
+        guard files.count > 1, let first = m.session.photos.first(where: { $0.name.hasPrefix(files[0].deletingPathExtension().lastPathComponent) }), let other = m.session.photos.first(where: { $0.id != first.id }) else { return print("FAIL need two photos") }
+        m.grid = false
+        m.tool = .light
+        m.focus = first.id
+        m.selection = [first.id, other.id]
+        m.refresh()
+        await until("photo shown") { m.hasFrame }
+        func pixels() async -> CGImage? {
+            await wait(0.35)
+            m.engine.capturing = true
+            m.engine.redraw(.main)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[.main]
+        }
+        func event(_ t: NSEvent.EventType, _ x: Double, _ y: Double, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+            let c = m.canvas, r = c.imageRect, k = window.backingScaleFactor
+            let p = c.convert(NSPoint(x: (r.minX + r.width * x) / k, y: (r.minY + r.height * y) / k), to: nil)
+            return NSEvent.mouseEvent(with: t, location: p, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        func drag(_ points: [(Double, Double)], _ flags: NSEvent.ModifierFlags = [], pause: Double = 0) async {
+            m.canvas.mouseDown(with: event(.leftMouseDown, points[0].0, points[0].1, flags))
+            for i in 1..<points.count {
+                let a = points[i - 1], b = points[i]
+                for k in 1...12 { m.canvas.mouseDragged(with: event(.leftMouseDragged, a.0 + (b.0 - a.0) * Double(k) / 12, a.1 + (b.1 - a.1) * Double(k) / 12, flags)); await wait(0.004) }
+                if pause > 0 { await wait(pause) }
+            }
+            m.canvas.mouseUp(with: event(.leftMouseUp, points.last!.0, points.last!.1, flags))
+        }
+        func light(_ i: CGImage?, _ x: Double, _ y: Double) -> Double {
+            guard let i, let d = i.dataProvider?.data as Data? else { return 0 }
+            let r = m.canvas.imageRect, cx = Int(r.minX + r.width * x), cy = i.height - 1 - Int(r.minY + r.height * y)
+            var sum = 0.0
+            for v in cy - 3...cy + 3 { for u in cx - 3...cx + 3 { for c in 0..<3 { sum += Double(d[v * i.bytesPerRow + u * 4 + c]) } } }
+            return sum / 147
+        }
+        let clean = await pixels()
+        await drag([(0.3, 0.5), (0.4, 0.5)])
+        expect("nothing is painted while the tool is off", m.settings.areas.isEmpty)
+        m.brush.snap = false
+        m.toggleBrushing()
+        expect("the brush is on", m.brushing && m.canvas.picking && m.canvas.paintRadius > 0)
+        await drag([(0.3, 0.5), (0.7, 0.5)], pause: 1)
+        expect("one drag is one stroke in one area", m.settings.areas.count == 1 && m.settings.areas[0].strokes.count == 1 && m.settings.areas[0].strokes[0].count > 8)
+        expect("other selected photos are untouched", m.session.photos.first { $0.id == other.id }?.settings.areas.isEmpty == true)
+        let orange = await pixels()
+        save(orange, out.appendingPathComponent("1-orange.png"))
+        expect("the painted area is orange", !same(clean, orange))
+        shot(window, out.appendingPathComponent("1-ui.png"))
+        m.undo()
+        expect("one undo takes the whole stroke back, even a slow one", m.settings.areas.isEmpty)
+        m.redo()
+        expect("redo brings it back", m.settings.areas.count == 1)
+        m.adjustArea(\.exposure, 1)
+        let bright = await pixels()
+        save(bright, out.appendingPathComponent("2-bright.png"))
+        print(String(format: "     inside %.0f to %.0f, outside %.0f to %.0f", light(clean, 0.5, 0.5), light(bright, 0.5, 0.5), light(clean, 0.5, 0.15), light(bright, 0.5, 0.15)))
+        expect("only the painted part gets brighter", light(bright, 0.5, 0.5) > light(clean, 0.5, 0.5) + 8 && abs(light(bright, 0.5, 0.15) - light(clean, 0.5, 0.15)) < 0.01)
+        expect("moving a slider hides the orange", m.markedArea == nil)
+        await drag([(0.5, 0.35), (0.5, 0.65)], .option)
+        let erased = await pixels()
+        expect("option erases", m.settings.areas[0].strokes.last?.erase == true && abs(light(erased, 0.5, 0.5) - light(clean, 0.5, 0.5)) < 1.5 && light(erased, 0.35, 0.5) > light(clean, 0.35, 0.5) + 5)
+        m.newArea()
+        await drag([(0.3, 0.8), (0.6, 0.8)])
+        expect("plus starts a second area", m.settings.areas.count == 2 && m.area?.id == m.settings.areas[1].id && m.area?.adjusted == false)
+        m.chooseArea(m.settings.areas[0].id)
+        m.adjustArea(\.saturation, -100)
+        expect("sliders change the chosen area", m.settings.areas[0].saturation == -100 && m.settings.areas[1].saturation == 0)
+        m.chooseArea(m.settings.areas[1].id)
+        m.removeArea()
+        expect("an area can be deleted", m.settings.areas.count == 1)
+        m.copyEdits()
+        expect("copied edits leave the brush out", m.clipboard?.areas.isEmpty == true)
+        let kept = m.settings.areas
+        m.selection = [first.id]
+        m.pasteEdits(confirmed: true)
+        expect("paste keeps this photo's own areas", m.settings.areas == kept)
+        m.editingDefaults = true
+        expect("no brush for new-photo defaults", m.canvas.paintRadius == 0 && m.area == nil)
+        m.editingDefaults = false
+        // Rotated, cropped, framed and zoomed: paint must land where the pointer is.
+        m.edit("turn", only: first.id) { $0.areas = []; $0.levelMode = .manual; $0.manualAngle = 6; $0.crop.ratioWidth = 4; $0.crop.ratioHeight = 5; $0.frame.kind = .polaroid }
+        m.brush.size = 30
+        let turned = await pixels()
+        await drag([(0.45, 0.6), (0.46, 0.6)])
+        m.adjustArea(\.exposure, 1.5)
+        let there = await pixels()
+        expect("works on a rotated, cropped and framed photo", light(there, 0.455, 0.6) > light(turned, 0.455, 0.6) + 8 && abs(light(there, 0.2, 0.3) - light(turned, 0.2, 0.3)) < 0.01)
+        let wide = m.settings.areas.first?.strokes.first?.radius ?? 0
+        m.edit("clear", only: first.id) { $0.areas = [] }
+        m.actualSize = true
+        m.viewCenter = CGPoint(x: 0.45, y: 0.6)
+        m.canvas.setCenter(m.viewCenter)
+        m.refresh()
+        await wait(0.3)
+        await until("zoomed picture is sharp", 8) { !m.sharpening && m.canvas.imageRect.width > 2000 }
+        let near = await pixels()
+        await drag([(0.45, 0.6), (0.455, 0.6)])
+        m.adjustArea(\.exposure, 1.5)
+        let after = await pixels()
+        save(after, out.appendingPathComponent("3-zoomed.png"))
+        expect("zoomed paint lands under the pointer and is finer", light(after, 0.4525, 0.6) > light(near, 0.4525, 0.6) + 8 && (m.settings.areas.first?.strokes.first?.radius ?? 1) < wide * 0.7)
+        m.actualSize = false
+        m.save()
+        expect("areas are saved", (try? Session.load(m.session.folderURL))?.photos.first { $0.id == first.id }?.settings.areas == m.settings.areas)
+        // The color matching brush, and how smooth all of it is.
+        m.edit("fresh", only: first.id) { $0 = EditSettings() }
+        m.brush.snap = true
+        m.brush.size = 60
+        m.guideBrush()
+        await until("color guide is ready", 5) { m.photo?.analysis?.guide != nil }
+        if let text = ProcessInfo.processInfo.environment["ALBA_CHECK_PATH"] {
+            for part in text.split(separator: "|") { await drag(part.split(separator: " ").map { $0.split(separator: ",").compactMap { Double($0) } }.filter { $0.count == 2 }.map { ($0[0], $0[1]) }) }
+            save(await pixels(), out.appendingPathComponent("4-matched.png"))
+            m.adjustArea(\.exposure, 1.2)
+            save(await pixels(), out.appendingPathComponent("4-result.png"))
+            if let p = m.photo {
+                var options = ExportOptions()
+                options.longEdge = 2000
+                let file = out.appendingPathComponent("4-export.jpg"), start = Date()
+                do { try Exporter.export(p.url, request: m.request(m.settings, p.analysis, p.info), options: options, to: file, renderer: m.pipeline.renderer) } catch { print("FAIL export \(error)") }
+                print(String(format: "     export took %.1f s, session file %d KB", Date().timeIntervalSince(start), (try? Data(contentsOf: m.session.file).count / 1024) ?? 0))
+            }
+            m.adjustArea(\.exposure, 0)
+        }
+        func rate(_ name: String, _ seconds: Double = 1.5, _ tick: (Int) -> Void) async {
+            await wait(0.4)
+            let start = m.engine.displayedCount, t = CACurrentMediaTime()
+            var i = 0
+            while CACurrentMediaTime() - t < seconds { tick(i); i += 1; await wait(0.006) }
+            print(String(format: "TICK %@: %.0f on screen/s of %.0f", name, Double(m.engine.displayedCount - start) / seconds, Double(i) / seconds))
+        }
+        for snap in [false, true] {
+            m.brush.snap = snap
+            for size in [45.0, 100] {
+                m.brush.size = size
+                m.canvas.mouseDown(with: event(.leftMouseDown, 0.2, 0.3, []))
+                await rate("painting\(snap ? " matched" : "") size \(Int(size))") { i in
+                    let a = Double(i) * 0.03
+                    m.canvas.mouseDragged(with: event(.leftMouseDragged, 0.5 + cos(a) * 0.3, 0.5 + sin(a * 1.3) * 0.25, []))
+                }
+                m.canvas.mouseUp(with: event(.leftMouseUp, 0.5, 0.5, []))
+            }
+            await rate("slider\(snap ? " matched" : "")") { m.adjustArea(\.exposure, Double($0 % 60) / 40) }
+            if !snap { m.edit("clear", only: first.id) { $0.areas = [] } }
+        }
+        m.brush.snap = false
+        for n in 0..<3 { m.newArea(); await drag([(0.2, 0.2 + Double(n) * 0.2), (0.8, 0.2 + Double(n) * 0.2)]); m.adjustArea(\.exposure, 0.3); m.adjustArea(\.detail, 40) }
+        await rate("four areas") { i in m.edit("tick", only: first.id) { $0.manual.contrast = Double(i % 60) } }
+        for theme in [Theme.dark, .light] { m.theme = theme; await wait(0.6); shot(window, out.appendingPathComponent("5-\(theme.rawValue).png")) }
+        _ = m.canvas
+        m.stopBrushing()
+        await wait(0.4)
+        shot(window, out.appendingPathComponent("6-button.png"))
+        m.toggleBrushing()
+        m.tool = .effects
+        expect("changing tool stops it", !m.brushing && !m.canvas.picking)
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
     private static func onlyMany(_ m: AppModel, _ out: URL, _ samples: URL) async {
         await wait(1)
         let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }

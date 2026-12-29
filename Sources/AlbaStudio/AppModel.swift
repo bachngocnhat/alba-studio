@@ -84,12 +84,15 @@ final class AppModel {
     var selection: Set<UUID> = []
     var focus: UUID?
     var editingDefaults = false { didSet { flush(); syncLive(); updateMarks() } }
-    var tool: Tool = .camera { didSet { if tool != .light { stopPicking(); stopChoosing() }; if tool != .effects { stopSpotting() }; previews.update(self) } }
+    var tool: Tool = .camera { didSet { if tool != .light { stopPicking(); stopChoosing(); stopBrushing() }; if tool != .effects { stopSpotting() }; previews.update(self) } }
     let previews = PresetPreviews()
     /// Subjects are being chosen by clicking the photo.
     var choosing = false { didSet { if choosing != oldValue { updateMarks(); draw(fast: false) } } }
     @ObservationIgnored var partsCache: (data: Data, parts: SubjectParts)?
     var picking = false { didSet { updateMarks() } }
+    let brush = BrushTool()
+    var brushing = false { didSet { if brushing != oldValue { updateMarks(); draw(fast: false) } } }
+    func redrawBrush() { draw(fast: false) }
     var spotting = false { didSet { updateMarks() } }
     var spotSize = 50.0 { didSet { updateMarks() } }
     var grid = false
@@ -288,7 +291,7 @@ final class AppModel {
             self?.canvas.split = v
             self?.draw(fast: !ended)
         }
-        holdKey.start { [weak self] on in
+        holdKey.start(modifiers: { [weak self] in self?.canvas.modifiersChanged() }) { [weak self] on in
             guard let self, !on || (!grid && hasFrame) else { return }
             holdOriginal = on
         } press: { [weak self] key, onSlider, shift, again in
@@ -300,14 +303,19 @@ final class AppModel {
             guard !shift else { return false }
             switch key {
             case 53:
-                guard picking || spotting || choosing else { return false }
+                guard picking || spotting || choosing || brushing else { return false }
                 stopPicking()
                 stopChoosing()
+                stopBrushing()
                 stopSpotting()
             case 0:
                 guard !session.photos.isEmpty else { return false }
                 selectAll()
             case 33, 30:
+                if brushing {
+                    brush.size = min(max(brush.size + (key == 30 ? 5 : -5), 0), 100)
+                    return true
+                }
                 guard spotting else { return false }
                 spotSize = min(max(spotSize + (key == 30 ? 5 : -5), 0), 100)
             case 126, 125:
@@ -324,6 +332,8 @@ final class AppModel {
             guard let self else { return }
             if choosing { choose(at: p) } else if spotting { mark(at: p) } else { pick(at: p) }
         }
+        brush.changed = { [weak self] in self?.updateMarks() }
+        canvas.onPaint = { [weak self] in self?.paint($0, $1, erase: $2) }
         canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1) }
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
@@ -483,7 +493,7 @@ final class AppModel {
 
     private func frame(_ p: Photo, fast: Bool) -> LiveFrame {
         LiveFrame(photo: p.id, url: p.url, request: request(pending[p.id] ?? p.settings, p.analysis, p.info), baseSize: previewSize,
-                  original: showOriginal || holdOriginal, compare: compare, split: canvas.split, clipping: showClipping, choosing: choosing, fast: fast, actualSize: actualSize, zoom: zoomScale, center: viewCenter)
+                  original: showOriginal || holdOriginal, compare: compare, split: canvas.split, clipping: showClipping, choosing: choosing, marked: markedArea, fast: fast, actualSize: actualSize, zoom: zoomScale, center: viewCenter)
     }
 
     private func draw(fast: Bool) {
@@ -555,6 +565,7 @@ final class AppModel {
         f.compare = .off
         f.clipping = false
         f.choosing = false
+        f.marked = nil
         f.actualSize = false
         engine.submit(f, to: .output)
     }
@@ -897,8 +908,9 @@ final class AppModel {
         restore(r.photos, r.defaults)
     }
 
-    func edit(_ key: String, only: UUID? = nil, _ change: (inout EditSettings) -> Void) {
-        snapshot(key)
+    func edit(_ key: String, only: UUID? = nil, joined: Bool = false, _ change: (inout EditSettings) -> Void) {
+        // A joined edit is the rest of the one before it, however long it takes.
+        if !joined { snapshot(key) }
         if usesDefaults {
             var d = pendingDefaults ?? session.defaults
             change(&d)
@@ -948,6 +960,7 @@ final class AppModel {
         clipboard?.balance?.automatic = false
         clipboard?.spots = []
         clipboard?.skipped = []
+        clipboard?.areas = []
         say(tr("Đã chép chỉnh sửa. Chọn ảnh khác rồi bấm Dán.", "Edits copied. Select other photos and choose Paste."))
     }
 
@@ -959,10 +972,11 @@ final class AppModel {
             return
         }
         edit("paste\(Date())") { s in
-            let angle = s.manualAngle, mode = s.levelMode, spots = s.spots, skipped = s.skipped
+            let angle = s.manualAngle, mode = s.levelMode, spots = s.spots, skipped = s.skipped, areas = s.areas
             s = c
             s.spots = spots
             s.skipped = skipped
+            s.areas = areas
             if c.levelMode == .manual { s.levelMode = mode; s.manualAngle = angle }
         }
         flush()
@@ -1038,6 +1052,7 @@ final class AppModel {
         s.balance?.automatic = false
         s.spots = []
         s.skipped = []
+        s.areas = []
         return s
     }
 

@@ -7,6 +7,7 @@ A native Mac app for tethered shooting. Photos appear as you shoot, get an autom
 - **Tethering:** Sony cameras over USB, plus watching any folder for new photos.
 - **RAW editing:** automatic light and color, tone and color sliders, grain, blur, noise reduction, horizon leveling and cropping.
 - **Subject and background:** the subject is separated automatically, with its own brightness slider and one for the background. When a photo has several, click each person, animal or thing to choose which ones are lit.
+- **Brush:** paint over any part of a photo and change only its light, color and sharpness, with up to 8 areas. The brush can follow the color under it so paint stays on the object.
 - **Presets:** 46 looks (concept portrait, Japanese countryside, compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs, builds a preset from sample photos you like, and pins your favorites to the top.
 - **Frames:** plain border, Polaroid, film frames with worn edges and stains (including a thin rough white scan border), a white "Shot on" frame with the camera name and shooting data, and your own transparent PNG frames.
 - **Batch work:** copy edits across photos, match brightness and skin tone across a set, and export many at once as JPEG or 16-bit TIFF, with optional `.xmp` files for Camera Raw.
@@ -46,8 +47,9 @@ USB tethering has been tried with a real camera. The first RAW from a Sony model
 | W | Eyedropper, press again to stop |
 | ⇧W | Auto white balance, press again to undo |
 | S | Spot removal, press again to stop |
-| [ / ] | Smaller / larger circle while removing spots |
-| Esc | Leave the eyedropper, spot removal or subject choice |
+| B | Brush, press again to stop. Hold ⌥ to erase |
+| [ / ] | Smaller / larger circle while painting or removing spots |
+| Esc | Leave the brush, eyedropper, spot removal or subject choice |
 | ⌘A | Select all photos |
 | ⌘T | Shoot |
 | ⌘O | Add photos |

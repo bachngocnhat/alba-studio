@@ -247,7 +247,13 @@ struct MatchRow: View {
 struct LightPanel: View {
     private static let light: [WritableKeyPath<Adjustments, Double>] = [\.exposure, \.contrast, \.highlights, \.shadows, \.whites, \.blacks]
     private static let color: [WritableKeyPath<Adjustments, Double>] = [\.temperature, \.tint, \.vibrance, \.saturation]
+    @Environment(AppModel.self) private var model
     var body: some View {
+        // While painting, only the brush is shown, so nothing has to be scrolled to.
+        if model.brushing && model.canBalance { BrushGroup() } else { sliders }
+    }
+
+    @ViewBuilder private var sliders: some View {
         AutoRow()
         MatchRow()
         Fold(title: tr("Ánh sáng", "Light"), key: "light", edited: { s in Self.light.contains { s.manual[keyPath: $0] != 0 } }) { s in Self.light.forEach { s.manual[keyPath: $0] = 0 } } content: {
@@ -259,6 +265,7 @@ struct LightPanel: View {
             ToneRow(title: tr("Điểm đen", "Blacks"), key: \.blacks)
         }
         SubjectGroup()
+        BrushGroup()
         Fold(title: tr("Màu", "Color"), key: "color", edited: { s in s.balance != nil || Self.color.contains { s.manual[keyPath: $0] != 0 } }) { s in
             s.balance = nil
             Self.color.forEach { s.manual[keyPath: $0] = 0 }

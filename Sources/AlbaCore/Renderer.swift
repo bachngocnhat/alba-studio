@@ -58,6 +58,7 @@ public final class Renderer {
     private let skin = SkinSmoother()
     private let details = FaceDetailer()
     private let subject = SubjectLight()
+    private let brush = BrushLight()
 
     public init() {
         context = CIContext(options: [.workingColorSpace: ImageLoader.linearSpace, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
@@ -135,6 +136,8 @@ public final class Renderer {
         var image = base.clampedToExtent().transformed(by: g.transform).cropped(to: rect)
         let before = image
         image = subject.apply(image, r.analysis, skipped: r.settings.skipped, subject: r.settings.subjectLight, background: r.settings.backgroundLight, size: size, transform: g.transform)
+        let areas = r.settings.areas.compactMap { area in area.adjusted ? brush.mask(area, on: before, r.analysis, size: size, transform: g.transform).map { (area, $0) } : nil }
+        for (area, mask) in areas { image = brush.tone(image, area, mask, exposure: a.exposure) }
         image = Self.applyCube(Self.gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r, n), n).cropped(to: rect)
         if r.settings.skin > 0, let faces = r.analysis.faces {
             image = skin.apply(image, before: before, faces: faces, amount: r.settings.skin / 100, size: size, transform: g.transform)
@@ -145,6 +148,7 @@ public final class Renderer {
         image = detail(image, long * 0.012, a.clarity / 100 * 0.55)
         image = detail(image, long * 0.0018, a.texture / 100 * 0.8)
         image = detail(image, max(long * 0.0004, 0.6), a.sharpness / 100 * 1.6)
+        for (area, mask) in areas { image = brush.detail(image, area, mask, long: long) }
         if r.settings.blur > 0 { image = blurred(image, long * 0.015 * r.settings.blur / 100) }
         if a.vignette != 0 {
             let diagonal = hypot(rect.width, rect.height) / 2
@@ -172,6 +176,13 @@ public final class Renderer {
     /// Expects a developed photo, so the crop is already done.
     public func subjectsMarked(_ image: CIImage, _ r: RenderRequest, size: CGSize) -> CIImage {
         subject.marked(image, r.analysis, skipped: r.settings.skipped, size: size, transform: r.geometry(for: size).transform)
+    }
+
+    /// Shows a painted area in orange. `base` is the picture that `image` was developed from.
+    public func areaMarked(_ image: CIImage, _ base: CIImage, _ r: RenderRequest, _ id: UUID, size: CGSize) -> CIImage {
+        guard let area = r.settings.areas.first(where: { $0.id == id }) else { return image }
+        let t = r.geometry(for: size).transform, plain = base.clampedToExtent().transformed(by: t).cropped(to: image.extent)
+        return brush.mask(area, on: plain, r.analysis, size: size, transform: t).map { brush.marked(image, $0) } ?? image
     }
 
     /// The noise step alone, for callers that keep its result.

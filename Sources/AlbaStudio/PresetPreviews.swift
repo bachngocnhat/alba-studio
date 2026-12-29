@@ -28,6 +28,7 @@ final class PresetPreviews {
         s.eyes = 0
         s.teeth = 0
         s.spots = []
+        s.areas = []
         s.noise = 0
         let new = Key(photo: p.id, settings: s, analysis: p.analysis, presets: model.presets)
         if new == key { return }

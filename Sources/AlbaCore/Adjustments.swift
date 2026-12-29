@@ -189,6 +189,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     private var backgroundAmount: Double?
     private var noiseAmount: Double?
     private var skippedSubjects: [Int]?
+    private var brushed: [BrushArea]?
+    /// Parts painted by hand. Belongs to one photo only.
+    public var areas: [BrushArea] {
+        get { brushed ?? [] }
+        set { brushed = newValue.isEmpty ? nil : newValue }
+    }
     /// Subjects the user turned off. They are lit like the background. Belongs to one photo only.
     public var skipped: [Int] {
         get { skippedSubjects ?? [] }
@@ -249,6 +255,8 @@ public struct PhotoAnalysis: Codable, Equatable, Sendable {
     public var subject: Data?
     /// Gray PNG naming each subject by number. Empty when there are not at least two.
     public var parts: Data?
+    /// Small JPEG the brush compares colors with. Made when the brush is first used on the photo.
+    public var guide: Data?
     public var needsFaces: Bool { faces?.contains { $0.parts?.teeth == nil } ?? true }
     public var needsUpdate: Bool { needsFaces || subject == nil || parts == nil }
     public init() {}

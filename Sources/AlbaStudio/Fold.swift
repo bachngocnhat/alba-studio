@@ -9,11 +9,14 @@ struct Fold<Content: View>: View {
     private let edited: ((EditSettings) -> Bool)?
     private let reset: ((inout EditSettings) -> Void)?
     private let key: String
+    /// The reset leaves other selected photos alone.
+    private let onlyShown: Bool
     private let content: Content
 
-    init(title: String, key: String, open: Bool = true, edited: ((EditSettings) -> Bool)? = nil, reset: ((inout EditSettings) -> Void)? = nil, @ViewBuilder content: () -> Content) {
+    init(title: String, key: String, open: Bool = true, onlyShown: Bool = false, edited: ((EditSettings) -> Bool)? = nil, reset: ((inout EditSettings) -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.key = key
+        self.onlyShown = onlyShown
         self.edited = edited
         self.reset = reset
         self.content = content()
@@ -37,7 +40,7 @@ struct Fold<Content: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityValue(open ? tr("Đang mở", "Expanded") : tr("Đang thu gọn", "Collapsed"))
-                if let reset { ResetIcon(visible: changed, help: tr("Đặt lại phần “\(title)”", "Reset “\(title)”")) { model.edit("reset \(key) \(Date())", reset) } }
+                if let reset { ResetIcon(visible: changed, help: tr("Đặt lại phần “\(title)”", "Reset “\(title)”")) { model.edit("reset \(key) \(Date())", only: onlyShown ? model.focus : nil, reset) } }
             }
             .frame(height: 18)
             if open { content }

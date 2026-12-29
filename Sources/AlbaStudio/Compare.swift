@@ -32,6 +32,7 @@ extension RenderRequest {
         r.settings.backgroundLight = 0
         r.settings.noise = 0
         r.settings.skipped = []
+        r.settings.areas = []
         r.preset = nil
         r.lut = nil
         return r
@@ -41,9 +42,10 @@ extension RenderRequest {
 @MainActor
 final class HoldKey {
     private var monitor: Any?
+    private var flags: Any?
     private var observer: NSObjectProtocol?
 
-    func start(_ change: @escaping @MainActor (Bool) -> Void, press: @escaping @MainActor (UInt16, Bool, Bool, Bool) -> Bool) {
+    func start(modifiers: @escaping @MainActor () -> Void, _ change: @escaping @MainActor (Bool) -> Void, press: @escaping @MainActor (UInt16, Bool, Bool, Bool) -> Bool) {
         guard monitor == nil else { return }
         var down = false
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
@@ -69,6 +71,10 @@ final class HoldKey {
                 MainActor.assumeIsolated { change(true) }
             }
             return nil
+        }
+        flags = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { e in
+            MainActor.assumeIsolated { modifiers() }
+            return e
         }
         observer = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
             down = false
