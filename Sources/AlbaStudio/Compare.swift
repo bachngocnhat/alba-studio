@@ -45,10 +45,22 @@ final class HoldKey {
     private var flags: Any?
     private var observer: NSObjectProtocol?
 
-    func start(modifiers: @escaping @MainActor () -> Void, _ change: @escaping @MainActor (Bool) -> Void, press: @escaping @MainActor (UInt16, Bool, Bool, Bool) -> Bool) {
+    func start(modifiers: @escaping @MainActor (NSEvent.ModifierFlags) -> Void, _ change: @escaping @MainActor (Bool) -> Void, hand: @escaping @MainActor (Bool) -> Bool, press: @escaping @MainActor (UInt16, Bool, Bool, Bool) -> Bool) {
         guard monitor == nil else { return }
-        var down = false
+        var down = false, space = false
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
+            if e.keyCode == 49 {
+                if e.type == .keyUp {
+                    guard space else { return e }
+                    space = false
+                    _ = MainActor.assumeIsolated { hand(false) }
+                    return nil
+                }
+                if space { return nil }
+                guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]), e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(e.window?.firstResponder is NSTextView) else { return e }
+                space = MainActor.assumeIsolated { hand(true) }
+                return space ? nil : e
+            }
             if e.type == .keyDown, e.keyCode == 0, e.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
                e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(e.window?.firstResponder is NSTextView) {
                 return MainActor.assumeIsolated { press(0, false, false, e.isARepeat) } ? nil : e
@@ -73,12 +85,16 @@ final class HoldKey {
             return nil
         }
         flags = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { e in
-            MainActor.assumeIsolated { modifiers() }
+            MainActor.assumeIsolated { modifiers(e.modifierFlags) }
             return e
         }
         observer = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
             down = false
-            MainActor.assumeIsolated { change(false) }
+            space = false
+            MainActor.assumeIsolated {
+                change(false)
+                _ = hand(false)
+            }
         }
     }
 }

@@ -118,16 +118,23 @@ final class AppModel {
     @ObservationIgnored private let holdKey = HoldKey()
     var showClipping = false { didSet { refresh() } }
     private(set) var zoomScale: CGFloat = 1
-    @ObservationIgnored private var zooming = false
+    @ObservationIgnored private var zoomed = false
+    /// The rest of the window learns about a changed `zoomed` when the photo stands still.
+    @ObservationIgnored private var zoomedUnseen = false
     @ObservationIgnored private var zoomTask: Task<Void, Never>?
     private(set) var presetSteps = 0
-    var actualSize = false {
-        didSet {
-            if !zooming || !actualSize {
-                zoomScale = 1
-                viewCenter = CGPoint(x: 0.5, y: 0.5)
-            }
-            canvas.panning = actualSize
+    var actualSize: Bool {
+        get {
+            access(keyPath: \.actualSize)
+            return zoomed
+        }
+        set {
+            withMutation(keyPath: \.actualSize) { zoomed = newValue }
+            zoomedUnseen = false
+            zoomTask?.cancel()
+            zoomScale = 1
+            viewCenter = CGPoint(x: 0.5, y: 0.5)
+            canvas.panning = newValue
             refresh()
         }
     }
@@ -284,16 +291,28 @@ final class AppModel {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(report, channel) } }
         }
         canvas.onPan = { [weak self] in
-            self?.viewCenter = $0
-            self?.draw(fast: true)
+            self?.pan(by: $0, stepped: $1)
         }
         canvas.onSplit = { [weak self] v, ended in
             self?.canvas.split = v
             self?.draw(fast: !ended)
         }
-        holdKey.start(modifiers: { [weak self] in self?.canvas.modifiersChanged() }) { [weak self] on in
+        holdKey.start(modifiers: { [weak self] flags in
+            guard let self else { return }
+            canvas.modifiersChanged()
+            if flags.contains(.command), hasFrame, !grid { engine.prepareToMove() }
+        }) { [weak self] on in
             guard let self, !on || (!grid && hasFrame) else { return }
             holdOriginal = on
+        } hand: { [weak self] on in
+            guard let self else { return false }
+            guard on else {
+                canvas.hand = false
+                return true
+            }
+            guard !grid, hasFrame, !showExport, !showSession, canvas.takesSpace() else { return false }
+            canvas.hand = true
+            return true
         } press: { [weak self] key, onSlider, shift, again in
             guard let self, !showExport, !showSession else { return false }
             if let shortcut = Shortcut(key, shift: shift) {
@@ -334,7 +353,8 @@ final class AppModel {
         }
         brush.changed = { [weak self] in self?.updateMarks() }
         canvas.onPaint = { [weak self] in self?.paint($0, $1, erase: $2) }
-        canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1) }
+        canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1, smooth: $2) }
+        engine.onGlideEnd = { [weak self] in DispatchQueue.main.async { self?.restSoon() } }
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
         canvas.onAttach = { [weak self] in self?.draw(fast: false) }
@@ -496,11 +516,14 @@ final class AppModel {
                   original: showOriginal || holdOriginal, compare: compare, split: canvas.split, clipping: showClipping, choosing: choosing, marked: markedArea, fast: fast, actualSize: actualSize, zoom: zoomScale, center: viewCenter)
     }
 
-    private func draw(fast: Bool) {
+    private func draw(fast: Bool, sameLook: Bool = false) {
         guard let p = photo else { return }
+        engine.stopGlide()
         drawnSize = previewSize
         updateMarks()
-        engine.submit(frame(p, fast: fast), to: .main, mirror: output.follows(p.id, latest: session.photos.last?.id))
+        var f = frame(p, fast: fast)
+        f.sameLook = sameLook
+        engine.submit(f, to: .main, mirror: output.follows(p.id, latest: session.photos.last?.id))
     }
 
     private func received(_ r: LiveReport, _ channel: LiveChannel) {
@@ -821,45 +844,81 @@ final class AppModel {
         return max(min((v.width - i) / full.width, (v.height - i) / full.height), 0.01)
     }
 
-    func zoom(by factor: CGFloat, at point: CGPoint? = nil) {
+    @ObservationIgnored private var zoomedAt = 0.0
+    @ObservationIgnored private var heldAtFit = false
+
+    func zoom(by factor: CGFloat, at point: CGPoint? = nil, smooth: Bool = false) {
         guard let fit = fitScale else { return }
-        zoom(to: (actualSize ? zoomScale : fit) * factor, at: point)
+        // Zooming out in one go stops when the photo fits. After a short pause it goes on to smaller sizes.
+        let time = CACurrentMediaTime(), sameGo = time - zoomedAt < 0.35
+        zoomedAt = time
+        if heldAtFit && sameGo && factor < 1 && !actualSize { return }
+        zoom(to: (actualSize ? zoomScale : fit) * factor, at: point, smooth: smooth)
+        heldAtFit = !actualSize
     }
 
     func zoomStep(_ direction: Int) {
         guard let fit = fitScale else { return }
-        let now = actualSize ? zoomScale : fit, stops: [CGFloat] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
-        zoom(to: direction > 0 ? stops.first { $0 > now * 1.01 } ?? now : stops.last { $0 < now * 0.99 } ?? fit)
+        zoom(to: ZoomLayout.step(direction, from: actualSize ? zoomScale : fit, fit: fit))
     }
 
-    private func zoom(to wanted: CGFloat, at point: CGPoint? = nil) {
+    private func zoom(to wanted: CGFloat, at point: CGPoint? = nil, smooth: Bool = false) {
         guard hasFrame, !grid, let full = fullCanvas, let fit = fitScale else { return }
-        let now = actualSize ? zoomScale : fit, next = min(wanted, max(4, fit))
-        guard next > fit * 1.001 else {
-            if actualSize { actualSize = false }
-            return
+        let now = actualSize ? zoomScale : fit
+        let whole = abs(wanted / fit - 1) < 0.001 || (now > fit * 1.001 && wanted < fit)
+        let next = whole ? fit : min(max(wanted, fit * ZoomLayout.smallest), max(ZoomLayout.largest, fit))
+        guard next != now || whole == actualSize else { return }
+        let view = canvas.viewPixels, seen = canvas.place
+        guard seen.width > 1, seen.height > 1 else { return }
+        // The spot under the pointer is taken from what is on screen at this moment, also in the middle of a movement.
+        let kept = ZoomLayout.center(keeping: point ?? CGPoint(x: view.width / 2, y: view.height / 2), of: seen, at: CGSize(width: full.width * next, height: full.height * next), in: view)
+        show(whole ? nil : (next, ZoomLayout.homing(kept, from: now, to: next, fit: fit)))
+        carry(from: seen, to: ZoomLayout.rect(full, view, next, viewCenter), pace: smooth ? 0.018 : 0.05)
+    }
+
+    private func pan(by move: CGSize, stepped: Bool) {
+        guard hasFrame, !grid, let full = fullCanvas, let fit = fitScale else { return }
+        let z = actualSize ? zoomScale : fit, seen = canvas.place
+        show((z, ZoomLayout.limited(CGPoint(x: viewCenter.x - move.width / (full.width * z), y: viewCenter.y - move.height / (full.height * z)))))
+        if stepped && seen.width > 1 {
+            carry(from: seen, to: ZoomLayout.rect(full, canvas.viewPixels, z, viewCenter), pace: 0.04)
+        } else {
+            draw(fast: true, sameLook: true)
+            restSoon()
         }
-        let view = canvas.viewPixels, p = point ?? CGPoint(x: view.width / 2, y: view.height / 2)
-        func moved(_ size: CGFloat, _ view: CGFloat, _ c: CGFloat, _ p: CGFloat) -> CGFloat {
-            let old = size * now, new = size * next
-            let start = old <= view ? (view - old) / 2 : -min(max(old * c - view / 2, 0), old - view)
-            guard new > view else { return 0.5 }
-            let u = min(max((p - start) / old, 0), 1), edge = view / 2 / new
-            return min(max((view / 2 - p + u * new) / new, edge), 1 - edge)
+    }
+
+    private func carry(from: CGRect, to: CGRect, pace: Double) {
+        // The screen does not call for new frames while the window is covered.
+        if canvas.window?.occlusionState.contains(.visible) == true { engine.glide(from: from, to: to, pace: pace) } else { engine.stopGlide() }
+        restSoon()
+    }
+
+    /// Changes the view without redrawing the window around it, which would hold up the first steps of the movement.
+    private func show(_ place: (zoom: CGFloat, center: CGPoint)?) {
+        if zoomed != (place != nil) {
+            zoomed = place != nil
+            canvas.panning = zoomed
+            zoomedUnseen = true
         }
-        viewCenter = CGPoint(x: moved(full.width, view.width, viewCenter.x, p.x), y: moved(full.height, view.height, viewCenter.y, p.y))
-        zoomScale = next
-        if !actualSize {
-            zooming = true
-            actualSize = true
-            zooming = false
-        }
-        canvas.setCenter(viewCenter)
-        draw(fast: true)
+        viewCenter = place?.center ?? CGPoint(x: 0.5, y: 0.5)
+        if zoomScale != place?.zoom ?? 1 { zoomScale = place?.zoom ?? 1 }
+    }
+
+    /// Full detail is calculated once the photo stands still, so it never holds up the movement.
+    private func restSoon() {
         zoomTask?.cancel()
+        let moving = engine.gliding
+        if !moving { engine.stopGlide() }
         zoomTask = Task {
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            if !Task.isCancelled { draw(fast: false) }
+            // The end of a movement calls this again. If it never comes, the photo is put in place anyway.
+            try? await Task.sleep(nanoseconds: moving ? 1_000_000_000 : 130_000_000)
+            guard !Task.isCancelled else { return }
+            draw(fast: false, sameLook: true)
+            if zoomedUnseen {
+                zoomedUnseen = false
+                withMutation(keyPath: \.actualSize) {}
+            }
         }
     }
 

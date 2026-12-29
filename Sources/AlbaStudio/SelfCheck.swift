@@ -47,6 +47,10 @@ enum SelfCheck {
             Task { await onlyBrush(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
         }
+        if env["ALBA_CHECK_ONLY"] == "zoom" {
+            Task { await onlyZoom(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
+            return
+        }
         if env["ALBA_CHECK_ONLY"] == "panels" {
             Task { await onlyPanels(model, URL(fileURLWithPath: out), URL(fileURLWithPath: samples)) }
             return
@@ -594,6 +598,200 @@ enum SelfCheck {
         exit(0)
     }
 
+    /// Zooms with real wheel events and looks at what reached the screen and when.
+    private static func onlyZoom(_ m: AppModel, _ out: URL, _ samples: URL) async {
+        setvbuf(stdout, nil, _IONBF, 0)
+        await wait(0.6)
+        guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return print("FAIL no window") }
+        window.level = .floating
+        window.orderFrontRegardless()
+        let files = ((try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil)) ?? []).filter(ImageLoader.isImage).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        m.importFiles(files)
+        await until("photos added", 30) { m.session.photos.count == files.count && m.session.photos.allSatisfy { $0.analysis != nil } }
+        m.grid = false
+        func roll(_ delta: Double, precise: Bool = false, _ flags: CGEventFlags = .maskCommand, x: Double = 0.4, y: Double = 0.6) {
+            guard let e = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 1, wheel1: Int32(delta.rounded()), wheel2: 0, wheel3: 0) else { return }
+            if !precise { e.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: delta) }
+            let c = m.canvas, p = c.convert(NSPoint(x: c.bounds.width * x, y: c.bounds.height * y), to: nil)
+            e.location = CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.height ?? 0) - p.y)
+            e.flags = flags
+            NSEvent(cgEvent: e).map(c.scrollWheel)
+        }
+        func pixels() async -> CGImage? {
+            await wait(0.4)
+            m.engine.capturing = true
+            m.engine.redraw(.main)
+            m.engine.sync()
+            m.engine.capturing = false
+            return m.engine.captured[.main]
+        }
+        /// Each entry is a pause in seconds, then a wheel step.
+        func run(_ name: String, precise: Bool = false, _ steps: [(Double, Double)]) async {
+            _ = m.engine.takeWidths()
+            // The user holds the key a moment before the wheel turns.
+            NSApp.postEvent(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!, atStart: false)
+            await wait(0.12)
+            let before = m.canvas.imageRect.width, start = CACurrentMediaTime()
+            var next = start, times: [Double] = []
+            for (pause, delta) in steps {
+                next += pause
+                while CACurrentMediaTime() < next { await wait(max(next - CACurrentMediaTime(), 0.0005)) }
+                times.append(CACurrentMediaTime())
+                roll(delta, precise: precise)
+            }
+            let last = CACurrentMediaTime()
+            await wait(0.6)
+            let f = m.engine.takeWidths().sorted { $0.shown < $1.shown }
+            guard let first = f.first(where: { abs($0.width / before - 1) > 0.004 }) else { return print("  \(name): nothing moved") }
+            var old = before, moving: [Double] = [], jumps: [Double] = []
+            for x in f {
+                if abs(x.width - old) > 0.02 { moving.append(x.shown); jumps.append(abs(log(x.width / old)) * 100) }
+                old = x.width
+            }
+            let gaps = zip(moving.dropFirst(), moving).map { ($0 - $1) * 1000 }.sorted()
+            let answers = times.compactMap { s in moving.first { $0 > s }.map { ($0 - s) * 1000 } }.sorted()
+            print(String(format: "  %@: first %.0f ms, answer median %.0f worst %.0f ms, %d moving frames, gap median %.0f p95 %.0f max %.0f ms, biggest jump %.1f%%, rest %.0f ms after the last step, %.2fx", name, (first.shown - start) * 1000, answers[answers.count / 2], answers.last!, moving.count,
+                         gaps.isEmpty ? 0 : gaps[gaps.count / 2], gaps.isEmpty ? 0 : gaps[gaps.count * 95 / 100], gaps.last ?? 0, jumps.max() ?? 0, ((moving.last ?? last) - last) * 1000, m.canvas.imageRect.width / before))
+        }
+        func key(_ type: NSEvent.EventType, _ code: UInt16, _ c: String, _ again: Bool = false) async {
+            NSApp.postEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: again, keyCode: code)!, atStart: false)
+            await wait(0.08)
+        }
+        func drag(_ dx: CGFloat, _ dy: CGFloat) {
+            func event(_ t: CGEventType) -> NSEvent? {
+                let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: .zero, mouseButton: .left)
+                e?.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))
+                e?.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy))
+                return e.flatMap(NSEvent.init(cgEvent:))
+            }
+            event(.leftMouseDown).map(m.canvas.mouseDown)
+            event(.leftMouseDragged).map(m.canvas.mouseDragged)
+            event(.leftMouseUp).map(m.canvas.mouseUp)
+        }
+        func swipe(_ dx: Int32, _ dy: Int32) {
+            guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
+            NSEvent(cgEvent: e).map(m.canvas.scrollWheel)
+        }
+        if let photo = m.session.photos.first {
+            m.select(photo.id)
+            await wait(1.2)
+            let c = m.canvas, view = c.viewPixels, home = c.imageRect
+            swipe(40, 25)
+            await wait(0.4)
+            expect("a photo that fits moves in both directions", c.imageRect.minX > home.minX + 20 && abs(c.imageRect.minY - home.minY) > 20 && abs(c.imageRect.width - home.width) < 2 && m.actualSize)
+            m.actualSize = false
+            await wait(0.4)
+            expect("fit brings it back", c.imageRect == home && !m.actualSize)
+            func corner(_ x: CGFloat, _ y: CGFloat, _ spot: CGPoint) -> CGFloat {
+                let r = c.imageRect
+                return hypot(r.minX + r.width * x - spot.x, r.minY + r.height * y - spot.y)
+            }
+            for (x, y) in [(0.0, 0.0), (1, 1), (0, 1), (1, 0)] {
+                let spot = CGPoint(x: home.minX + home.width * x, y: home.minY + home.height * y)
+                for _ in 0..<8 { c.onZoom?(1.2, spot, false); await wait(0.05) }
+                await wait(0.6)
+                expect("zoom holds corner \(Int(x)) \(Int(y)) under the pointer, off by \(String(format: "%.1f", corner(x, y, spot))) px", corner(x, y, spot) < 2)
+                m.actualSize = false
+                await wait(0.3)
+            }
+            for _ in 0..<5 { m.canvas.onZoom?(1.2, CGPoint(x: view.width / 2, y: view.height / 2), false) }
+            await wait(0.5)
+            for _ in 0..<40 { swipe(300, 300); await wait(0.01) }
+            await wait(0.5)
+            let far = c.imageRect
+            expect("the photo can leave the edge, its corner stops in the middle", abs(far.minX - view.width / 2) < 2 && abs(far.maxY - view.height / 2) < 2)
+            save(await pixels(), out.appendingPathComponent("1-corner.png"))
+            shot(window, out.appendingPathComponent("1-corner-ui.png"))
+            for _ in 0..<12 { m.canvas.onZoom?(0.8, CGPoint(x: 100, y: 100), false); await wait(0.03) }
+            await wait(0.6)
+            expect("zooming out in one go stops at fit, in the middle", !m.actualSize && c.imageRect == home)
+            for _ in 0..<12 { m.canvas.onZoom?(0.8, CGPoint(x: view.width / 2, y: view.height / 2), false); await wait(0.03) }
+            await wait(0.6)
+            expect("a second go makes it smaller, down to a quarter", abs(c.imageRect.width / home.width - 0.25) < 0.01)
+            save(await pixels(), out.appendingPathComponent("2-small.png"))
+            m.actualSize = false
+            await wait(0.3)
+            m.zoomStep(-1)
+            await wait(0.6)
+            expect("keys zoom out below fit", c.imageRect.width < home.width * 0.99)
+            m.zoomStep(1)
+            await wait(0.6)
+            expect("and back to fit", !m.actualSize && c.imageRect == home)
+
+            m.tool = .light
+            m.toggleBrushing()
+            await wait(0.4)
+            // The pointer has to be over the photo for Space to count.
+            let old = NSEvent.mouseLocation, top = NSScreen.screens.first?.frame.height ?? 0
+            let middle = window.convertPoint(toScreen: c.convert(NSPoint(x: c.bounds.midX, y: c.bounds.midY), to: nil))
+            CGWarpMouseCursorPosition(CGPoint(x: middle.x, y: top - middle.y))
+            await wait(0.2)
+            await key(.keyDown, 49, " ")
+            await key(.keyDown, 49, " ", true)
+            expect("Space turns on the hand", c.hand)
+            drag(60, 40)
+            await wait(0.4)
+            expect("Space and drag moves the photo while brushing", m.brushing && m.settings.areas.isEmpty && abs(c.imageRect.minX - home.minX - 60 * window.backingScaleFactor) < 2 && abs(c.imageRect.minY - home.minY + 40 * window.backingScaleFactor) < 2)
+            await key(.keyUp, 49, " ")
+            expect("releasing Space gives the brush back", !c.hand && c.paintRadius > 0)
+            CGWarpMouseCursorPosition(CGPoint(x: old.x, y: top - old.y))
+            m.stopBrushing()
+            m.actualSize = false
+            await wait(0.4)
+
+            m.canvas.onZoom?(1.5, CGPoint(x: view.width * 0.3, y: view.height * 0.7), false)
+            await wait(0.12)
+            m.edit("mid") { $0.manual.contrast = 12 }
+            await wait(0.6)
+            let placed = c.imageRect
+            m.refresh()
+            await wait(0.4)
+            expect("an edit during a zoom ends in the right place", c.imageRect == placed && abs(placed.width / home.width - 1.5) < 0.01)
+            for mode in [CompareMode.split, .side] {
+                m.compare = mode
+                await wait(0.4)
+                for _ in 0..<4 { m.canvas.onZoom?(1.2, CGPoint(x: 300, y: 300), false); await wait(0.05) }
+                await wait(0.6)
+                save(await pixels(), out.appendingPathComponent("3-\(mode.rawValue).png"))
+                m.actualSize = false
+            }
+            m.compare = .off
+            m.undo()
+            await wait(0.4)
+            m.zoomStep(1)
+            await wait(0.08)
+            m.engine.capturing = true
+            m.engine.sync()
+            await wait(0.03)
+            m.engine.capturing = false
+            save(m.engine.captured[.main], out.appendingPathComponent("4-moving.png"))
+            await wait(0.6)
+            save(await pixels(), out.appendingPathComponent("4-rest.png"))
+            m.actualSize = false
+        }
+        for photo in m.session.photos {
+            m.select(photo.id)
+            m.choosePreset("builtin.concept.rain")
+            await wait(1.2)
+            print(photo.name, window.occlusionState.contains(.visible) ? "visible" : "covered: speeds mean nothing")
+            let notch = 0.06
+            await run("one slow notch", [(0, 0.1)])
+            m.actualSize = false; await wait(0.6)
+            await run("wheel in", (0..<14).map { ($0 == 0 ? 0 : notch, [0.1, 0.4, 1, 1.4][min($0, 3)]) })
+            await run("wheel out", (0..<14).map { ($0 == 0 ? 0 : notch, -[0.1, 0.4, 1, 1.4][min($0, 3)]) })
+            m.actualSize = false; await wait(0.6)
+            await run("notch by notch", (0..<8).map { ($0 == 0 ? 0 : 0.24, 1) })
+            await run("with pauses", (0..<6).map { ($0 == 0 ? 0 : 0.5, $0 < 3 ? -1 : 1) })
+            m.actualSize = false; await wait(0.6)
+            await run("trackpad in", precise: true, (0..<60).map { _ in (0.0083, 4) })
+            await run("trackpad out", precise: true, (0..<60).map { _ in (0.0083, -4) })
+            m.actualSize = false; await wait(0.6)
+        }
+        print("DONE")
+        fflush(stdout)
+        exit(0)
+    }
+
     private static func onlySpots(_ m: AppModel, _ out: URL, _ samples: URL) async {
         await wait(1)
         let window = NSApp.windows.first { $0.canBecomeMain }
@@ -680,7 +878,6 @@ enum SelfCheck {
         expect("circle matches there too", m.canvas.marks.first.map { hypot($0.center.x - 0.45, $0.center.y - 0.6) < 0.002 } == true)
         m.actualSize = true
         m.viewCenter = CGPoint(x: 0.45, y: 0.6)
-        m.canvas.setCenter(m.viewCenter)
         m.refresh()
         await wait(0.3)
         await until("zoomed picture is sharp", 6) { !m.sharpening && m.canvas.imageRect.width > 2000 }
@@ -811,7 +1008,6 @@ enum SelfCheck {
         m.edit("clear", only: first.id) { $0.areas = [] }
         m.actualSize = true
         m.viewCenter = CGPoint(x: 0.45, y: 0.6)
-        m.canvas.setCenter(m.viewCenter)
         m.refresh()
         await wait(0.3)
         await until("zoomed picture is sharp", 8) { !m.sharpening && m.canvas.imageRect.width > 2000 }
@@ -1223,7 +1419,7 @@ enum SelfCheck {
             m.edit("heavy") { $0.manual.clarity = 20; $0.manual.texture = 10; $0.manual.grain = 20; $0.manual.vignette = -20 }
             await drag(m, "light + effects")
             m.actualSize = true
-            await until("100 percent ready") { m.canvas.contentSize.width > 4000 && !m.sharpening }
+            await until("100 percent ready") { m.canvas.imageRect.width > 4000 && !m.sharpening }
             await drag(m, "100 percent + effects")
             print("DONE")
             return NSApp.terminate(nil)
@@ -1352,7 +1548,7 @@ enum SelfCheck {
 
         let zoomStart = m.frameCount
         m.actualSize = true
-        await until("100 percent view") { m.frameCount > zoomStart && m.canvas.contentSize.width > 4000 && !m.sharpening }
+        await until("100 percent view") { m.frameCount > zoomStart && m.canvas.imageRect.width > 4000 && !m.sharpening }
         save(await pixels(), out.appendingPathComponent("08-zoom.png"))
         m.actualSize = false
 
@@ -1362,8 +1558,8 @@ enum SelfCheck {
             let r = m.canvas.imageRect, spot = CGPoint(x: r.minX + r.width * 0.3, y: r.minY + r.height * 0.65)
             var drift = 0.0, sizes: [CGFloat] = []
             var target: CGPoint?
-            for _ in 0..<18 {
-                m.canvas.onZoom?(1.25, spot)
+            for _ in 0..<24 {
+                m.canvas.onZoom?(1.25, spot, false)
                 await wait(0.12)
                 sizes.append(m.canvas.imageRect.width)
                 if m.canvas.imageRect.width > m.canvas.viewPixels.width * 1.8, m.canvas.imageRect.height > m.canvas.viewPixels.height * 1.8 {
@@ -1372,16 +1568,18 @@ enum SelfCheck {
                     target = u
                 }
             }
-            expect("zoom grows, stops at 400%", zip(sizes, sizes.dropFirst()).allSatisfy { $0 <= $1 + 1 } && abs(m.zoomScale - 4) < 0.001)
+            expect("zoom grows, stops at 1600%", zip(sizes, sizes.dropFirst()).allSatisfy { $0 <= $1 + 1 } && abs(m.zoomScale - 16) < 0.001)
             expect("zoom keeps the spot under the cursor, off by \(String(format: "%.1f", drift)) px", drift < 3)
             await until("zoom is sharp") { !m.sharpening }
-            save(await pixels(), out.appendingPathComponent("19-zoom-400.png"))
-            m.canvas.onZoom?(0.2, spot)
+            save(await pixels(), out.appendingPathComponent("19-zoom-max.png"))
+            m.canvas.onZoom?(0.05, spot, false)
             await wait(0.6)
             save(await pixels(), out.appendingPathComponent("19-zoom-80.png"))
             await snap("19-zoom-ui")
-            for _ in 0..<12 { m.canvas.onZoom?(0.7, spot) }
+            for _ in 0..<12 { m.canvas.onZoom?(0.7, spot, false) }
             expect("zooming out returns to fit", !m.actualSize)
+            await until("zooming comes to rest", 2) { !m.engine.gliding }
+            await wait(0.3)
             let back = await pixels()
             expect("fit looks the same again", same(back, fitted))
             if let c = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 60, wheel2: 0, wheel3: 0) {

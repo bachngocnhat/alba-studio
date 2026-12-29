@@ -11,7 +11,7 @@ A native Mac app for tethered shooting. Photos appear as you shoot, get an autom
 - **Presets:** 47 looks (concept portrait, Japanese countryside, compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs, builds a preset from sample photos you like, and pins your favorites to the top.
 - **Frames:** plain border, Polaroid, film frames with worn edges and stains (including a thin rough white scan border), a white "Shot on" frame with the camera name and shooting data, and your own transparent PNG frames.
 - **Batch work:** copy edits across photos, match brightness and skin tone across a set, and export many at once as JPEG or 16-bit TIFF, with optional `.xmp` files for Camera Raw.
-- **Studio tools:** external display output, histogram, clipping warnings, zoom up to 400%, before/after comparison and a second copy of the originals.
+- **Studio tools:** external display output, histogram, clipping warnings, free panning in every direction, zoom up to 1600%, before/after comparison and a second copy of the originals.
 - **Languages:** English and Vietnamese. Change it from the appearance menu in the toolbar.
 
 ## Requirements
@@ -57,6 +57,8 @@ USB tethering has been tried with a real camera. The first RAW from a Sony model
 | ⌘1 / ⌘0 | Zoom to 100% / fit |
 | ⌘= / ⌘- | Zoom in / out |
 | ⌘ + scroll, or pinch | Zoom at the pointer |
+| Scroll, or ⇧ + scroll | Move the photo up and down, or sideways |
+| Hold Space and drag | Move the photo with any tool |
 | ⌘B | Show the original |
 | Hold `\` | Show the original until released |
 | ⌘\ / ⇧⌘\ | Compare in a split view / side by side |

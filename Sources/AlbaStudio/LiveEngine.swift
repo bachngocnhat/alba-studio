@@ -19,6 +19,10 @@ struct LiveFrame {
     var actualSize = false
     var zoom: CGFloat = 1
     var center = CGPoint(x: 0.5, y: 0.5)
+    /// Set while the photo is moving: its place in the view, in pixels.
+    var moving: CGRect?
+    /// The same look as the frame before, only the place in the view is different.
+    var sameLook = false
     var born = CACurrentMediaTime()
 }
 
@@ -29,7 +33,6 @@ struct LiveReport {
     var drawn = true
     var histogram: Histogram?
     var imageRect = CGRect.zero
-    var contentSize = CGSize.zero
     var sharp = true
 }
 
@@ -57,6 +60,16 @@ final class LiveEngine {
     private let aheadQueue = DispatchQueue(label: "live.ahead", qos: .utility)
     private var ahead: [URL] = []
     private var full: (url: URL, image: CIImage)?
+    /// Finished pictures that only need to be placed while the photo moves. A new look makes them outdated.
+    private var stills: [(look: Int, base: CIImage, before: Bool, image: CIImage)] = []
+    private var look = 0
+    private var glide: Glide?
+    private var glideTime = 0.0
+    private var stepDue = false
+    @MainActor private lazy var clock = ScreenClock { [weak self] in self?.nextStep() }
+    var onGlideEnd: (() -> Void)?
+    /// The last sharp picture on screen and where the photo was in it.
+    private var sharpView: (look: Int, texture: MTLTexture, rect: CGRect)?
     private var histogramTime = Date.distantPast
     private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     var onReport: ((LiveChannel, LiveReport) -> Void)?
@@ -84,23 +97,90 @@ final class LiveEngine {
         lock.lock()
         layers[channel] = layer
         insets[channel] = inset
-        if layer == nil { last[channel] = nil; pending[channel] = nil }
+        if layer == nil {
+            last[channel] = nil
+            pending[channel] = nil
+            if channel == .main { glide = nil }
+        }
         lock.unlock()
     }
 
     func submit(_ frame: LiveFrame, to channel: LiveChannel, mirror: Bool = false) {
         lock.lock()
         pending[channel] = frame
-        if channel == .main { mirrored = mirror }
+        if channel == .main {
+            mirrored = mirror
+            if frame.moving == nil && !frame.sameLook { look += 1 }
+        }
         let start = !running
         running = true
         lock.unlock()
         if start { queue.async { [self] in drain() } }
     }
 
+    /// Moves the photo to another place in the view without calculating its colors again.
+    @MainActor func glide(from: CGRect, to rect: CGRect, pace: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard layers[.main] != nil, last[.main] != nil || pending[.main] != nil else { return }
+        if glide == nil {
+            glide = Glide(from: from, to: rect, pace: pace)
+            glideTime = CACurrentMediaTime() - 0.01
+        } else {
+            glide?.target = rect
+            glide?.pace = pace
+            return
+        }
+        clock.running = true
+        // The first step is drawn at once, the others follow the screen.
+        stepDue = true
+        if !running {
+            running = true
+            queue.async { [self] in drain() }
+        }
+    }
+
+    @MainActor func follow(_ view: NSView) { clock.follow(view) }
+
+    private func nextStep() {
+        lock.lock()
+        let start = glide != nil && !running
+        stepDue = glide != nil
+        if start { running = true }
+        lock.unlock()
+        if start { queue.async { [self] in drain() } }
+    }
+
+    @MainActor func stopGlide() {
+        lock.lock()
+        glide = nil
+        lock.unlock()
+        clock.running = false
+    }
+
+    var gliding: Bool { lock.lock(); defer { lock.unlock() }; return glide != nil }
+    /// Where the photo is while it moves and until it is drawn at rest again.
+    var place: CGRect? { lock.lock(); defer { lock.unlock() }; return glide?.now ?? (pending[.main] ?? last[.main])?.moving }
+
+    /// Gets the picture for `glide` ready, so the first step is not late.
+    func prepareToMove() {
+        queue.async { [self] in
+            lock.lock()
+            let frame = pending[.main] == nil ? last[.main] : nil, look = look
+            lock.unlock()
+            guard let frame else { return }
+            autoreleasepool {
+                guard let base = try? base(frame) else { return }
+                _ = still(frame, base, look, before: frame.original)
+                if frame.compare != .off && !frame.original { _ = still(frame, base, look, before: true) }
+            }
+        }
+    }
+
     func redraw(_ channel: LiveChannel) {
         lock.lock()
-        let frame = pending[channel] ?? last[channel]
+        var frame = pending[channel] ?? last[channel]
+        if channel == .main { frame?.sameLook = true }
         let mirror = mirrored
         lock.unlock()
         if let frame { submit(frame, to: channel, mirror: mirror) }
@@ -113,7 +193,7 @@ final class LiveEngine {
 
     private func step() -> Bool {
         lock.lock()
-        guard let channel = LiveChannel.allCases.first(where: { pending[$0] != nil }) else {
+        guard let channel = LiveChannel.allCases.first(where: { pending[$0] != nil }) ?? (glide != nil && stepDue && last[.main] != nil ? .main : nil) else {
             running = false
             lock.unlock()
             return false
@@ -122,15 +202,31 @@ final class LiveEngine {
         lock.unlock()
         let ready = layer.flatMap(drawable)
         lock.lock()
-        guard let frame = pending.removeValue(forKey: channel) else {
+        var next = pending.removeValue(forKey: channel)
+        var arrived = false
+        if channel == .main, var g = glide {
+            let time = CACurrentMediaTime()
+            // After a hiccup the photo goes on from where it was seen, without a leap.
+            g.step(min(time - glideTime, 0.025))
+            glideTime = time
+            stepDue = false
+            arrived = g.done
+            glide = arrived ? nil : g
+            next = next ?? last[.main]
+            next?.moving = g.now
+            next?.born = time
+        }
+        guard let frame = next else {
             lock.unlock()
             return true
         }
         var targets = [channel]
-        if channel == .main && mirrored { targets.append(.output) }
+        if channel == .main && mirrored && frame.moving == nil { targets.append(.output) }
         for t in targets { last[t] = frame }
+        let look = look
         lock.unlock()
-        draw(frame, channel, targets, ready)
+        draw(frame, channel, targets, ready, look)
+        if arrived { onGlideEnd?() }
         return true
     }
 
@@ -138,25 +234,29 @@ final class LiveEngine {
         layer.drawableSize.width > 1 && layer.drawableSize.height > 1 ? layer.nextDrawable() : nil
     }
 
-    private func draw(_ frame: LiveFrame, _ channel: LiveChannel, _ targets: [LiveChannel], _ ready: CAMetalDrawable?) {
+    private func draw(_ frame: LiveFrame, _ channel: LiveChannel, _ targets: [LiveChannel], _ ready: CAMetalDrawable?, _ look: Int) {
         guard let base = try? base(frame) else {
             onReport?(channel, LiveReport(photo: frame.photo, failed: true))
             return
         }
-        let developed = develop(base, frame.request, fast: frame.fast)
+        let moving = channel == .main ? frame.moving : nil
+        if channel == .main && moving == nil { stills.removeAll { $0.look != look } }
+        let developed = moving == nil ? develop(base, frame.request, fast: frame.fast) : base
         for target in targets {
             lock.lock()
             let layer = layers[target], inset = insets[target] ?? 0
             lock.unlock()
             guard let drawable = target == channel ? ready : layer.flatMap(drawable) else {
-                if target == .main && layer == nil && !frame.fast {
+                if target == .main && layer == nil && !frame.fast && moving == nil {
                     onReport?(target, LiveReport(photo: frame.photo, drawn: false, histogram: renderer.histogram(frame.original ? base : developed)))
                 }
                 continue
             }
             let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
             var report = LiveReport(photo: frame.photo)
-            let image = compose(frame, base, developed, size, inset, target, &report)
+            var image = moving.map { glided(frame, base, $0, size, look, &report) } ?? compose(frame, base, developed, size, inset, target, &report)
+            // Until the full detail is ready, what was already sharp stays sharp.
+            if target == .main, moving != nil || (frame.actualSize && !report.sharp), let sharp = sharpPart(frame, report.imageRect, size, look) { image = sharp.composited(over: image) }
             let whole = CGRect(origin: .zero, size: size)
             let destination = CIRenderDestination(mtlTexture: drawable.texture, commandBuffer: nil)
             destination.colorSpace = sRGB
@@ -164,20 +264,23 @@ final class LiveEngine {
             destination.alphaMode = .premultiplied
             let task = try? context.startTask(toRender: image.composited(over: CIImage(color: .clear)).cropped(to: whole), from: whole, to: destination, at: .zero)
             _ = try? task?.waitUntilCompleted()
+            if target == .main && moving == nil && frame.actualSize && report.sharp && frame.compare == .off { keepSharp(drawable.texture, report.imageRect, look) }
             #if DEBUG
             if capturing { captured[target] = read(drawable.texture) }
             if target == .main {
+                let width = report.imageRect.width
                 drawable.addPresentedHandler { [weak self] d in
                     guard let self, d.presentedTime > 0 else { return }
                     lock.lock()
                     displayed += 1
                     times.append((frame.born, d.presentedTime))
+                    widths.append((d.presentedTime, width))
                     lock.unlock()
                 }
             }
             #endif
             drawable.present()
-            if target == .main && (!frame.fast || Date().timeIntervalSince(histogramTime) > 0.12) {
+            if target == .main && moving == nil && (!frame.fast || Date().timeIntervalSince(histogramTime) > 0.12) {
                 report.histogram = renderer.histogram(frame.original ? base : developed)
                 histogramTime = Date()
             }
@@ -190,6 +293,9 @@ final class LiveEngine {
     private var displayed = 0
     private var times: [(born: Double, shown: Double)] = []
     func takeTimes() -> [(born: Double, shown: Double)] { lock.lock(); defer { times = []; lock.unlock() }; return times }
+    /// Width of the photo in every frame that reached the screen.
+    private var widths: [(shown: Double, width: CGFloat)] = []
+    func takeWidths() -> [(shown: Double, width: CGFloat)] { lock.lock(); defer { widths = []; lock.unlock() }; return widths }
     var displayedCount: Int { lock.lock(); defer { lock.unlock() }; return displayed }
     private(set) var captured: [LiveChannel: CGImage] = [:]
 
@@ -284,6 +390,65 @@ final class LiveEngine {
         return old.composited(over: new.transformed(by: CGAffineTransform(translationX: shift, y: 0)))
     }
 
+    private func still(_ frame: LiveFrame, _ base: CIImage, _ look: Int, before: Bool) -> CIImage {
+        if let hit = stills.first(where: { $0.look == look && $0.base === base && $0.before == before }) { return hit.image }
+        stills.removeAll { $0.look != look || $0.base !== base }
+        var f = frame
+        f.fast = false
+        f.original = false
+        if before {
+            f.request = frame.request.untouched
+            f.clipping = false
+        }
+        let picture = finish(f, base, develop(base, f.request), .main)
+        let image = texture(picture, picture.extent.integral) ?? picture
+        stills.append((look, base, before, image))
+        return image
+    }
+
+    private func glided(_ frame: LiveFrame, _ base: CIImage, _ rect: CGRect, _ size: CGSize, _ look: Int, _ report: inout LiveReport) -> CIImage {
+        func placed(_ before: Bool) -> CIImage {
+            let image = still(frame, base, look, before: before), k = CGSize(width: rect.width / image.extent.width, height: rect.height / image.extent.height)
+            return image.transformed(by: CGAffineTransform(scaleX: k.width, y: k.height).concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)), highQualityDownsample: k.width < 1)
+        }
+        report.imageRect = rect
+        let new = placed(frame.original)
+        guard frame.compare != .off, !frame.original else { return new }
+        let old = placed(true)
+        if frame.compare == .split {
+            let x = CompareLayout.line(rect, in: size, at: frame.split)
+            return old.cropped(to: CGRect(x: 0, y: 0, width: x, height: size.height))
+                .composited(over: new.cropped(to: CGRect(x: x, y: 0, width: size.width - x, height: size.height)))
+        }
+        let pane = CompareLayout.pane(size), shift = size.width - pane.width, area = CGRect(origin: .zero, size: pane)
+        report.imageRect = rect.offsetBy(dx: shift, dy: 0)
+        return old.cropped(to: area).composited(over: new.cropped(to: area).transformed(by: CGAffineTransform(translationX: shift, y: 0)))
+    }
+
+    private func keepSharp(_ texture: MTLTexture, _ rect: CGRect, _ look: Int) {
+        var copy = sharpView?.texture
+        if copy?.width != texture.width || copy?.height != texture.height {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: texture.pixelFormat, width: texture.width, height: texture.height, mipmapped: false)
+            d.usage = .shaderRead
+            d.storageMode = .private
+            copy = device.makeTexture(descriptor: d)
+        }
+        guard let copy, let c = commands.makeCommandBuffer(), let blit = c.makeBlitCommandEncoder() else { return }
+        blit.copy(from: texture, to: copy)
+        blit.endEncoding()
+        c.commit()
+        sharpView = (look, copy, rect)
+    }
+
+    private func sharpPart(_ frame: LiveFrame, _ rect: CGRect, _ size: CGSize, _ look: Int) -> CIImage? {
+        guard frame.compare == .off, let kept = sharpView, kept.look == look, kept.texture.width == Int(size.width), kept.texture.height == Int(size.height),
+              let image = CIImage(mtlTexture: kept.texture, options: [.colorSpace: sRGB]) else { return nil }
+        let k = rect.width / kept.rect.width, whole = CGRect(origin: .zero, size: size)
+        // The texture is stored from the top down.
+        return image.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)).cropped(to: kept.rect.intersection(whole))
+            .transformed(by: CGAffineTransform(translationX: -kept.rect.minX, y: -kept.rect.minY).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)), highQualityDownsample: k < 1)
+    }
+
     private func single(_ frame: LiveFrame, _ base: CIImage, _ developed: CIImage, _ size: CGSize, _ inset: CGFloat, _ target: LiveChannel, _ report: inout LiveReport) -> CIImage {
         if frame.actualSize && target == .main { return zoomed(frame, base, developed, size, &report) }
         let image = finish(frame, base, developed, target)
@@ -291,7 +456,6 @@ final class LiveEngine {
         let w = image.extent.width * k, h = image.extent.height * k
         let x = ((size.width - w) / 2).rounded(), y = ((size.height - h) / 2).rounded()
         report.imageRect = CGRect(x: x, y: y, width: w, height: h)
-        report.contentSize = image.extent.size
         let t = CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: x, y: y))
         return image.transformed(by: t, highQualityDownsample: true)
     }
@@ -310,12 +474,8 @@ final class LiveEngine {
         let g = frame.request.geometry(for: fullSize)
         let picture = frame.original ? fullSize : CGSize(width: g.size.width.rounded(.down), height: g.size.height.rounded(.down))
         let place = frame.original ? (canvas: fullSize, origin: CGPoint.zero) : renderer.placement(picture, frame.request)
-        func start(_ content: CGFloat, _ view: CGFloat, _ c: CGFloat) -> CGFloat {
-            (content <= view ? ((content - view) / 2 * z).rounded() : min(max(content * c - view / 2, 0), content - view) * z).rounded() / z
-        }
-        let view = CGRect(x: start(place.canvas.width, size.width / z, frame.center.x), y: start(place.canvas.height, size.height / z, frame.center.y), width: size.width / z, height: size.height / z)
-        report.contentSize = CGSize(width: place.canvas.width * z, height: place.canvas.height * z)
-        report.imageRect = CGRect(x: -view.minX * z, y: -view.minY * z, width: place.canvas.width * z, height: place.canvas.height * z)
+        report.imageRect = ZoomLayout.rect(place.canvas, size, z, frame.center)
+        let view = CGRect(x: -report.imageRect.minX / z, y: -report.imageRect.minY / z, width: size.width / z, height: size.height / z)
         let seen = view.offsetBy(dx: -place.origin.x, dy: -place.origin.y).intersection(CGRect(origin: .zero, size: picture))
         let bounds = CGRect(origin: .zero, size: fullSize)
         let moved = CGAffineTransform(translationX: -view.minX, y: -view.minY).concatenating(CGAffineTransform(scaleX: z, y: z))
@@ -349,7 +509,7 @@ final class LiveEngine {
             if let image { region = (url, rect, image) }
             regionBusy = false
             lock.unlock()
-            if image != nil { redraw(.main) }
+            if image != nil && !gliding { redraw(.main) }
         }
     }
 
@@ -441,17 +601,19 @@ final class PhotoCanvas: NSView {
     var brush: CGFloat = 0 { didSet { if brush != oldValue { showBrush() } } }
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
     private(set) var imageRect = CGRect.zero { didSet { if brush > 0, imageRect.width != oldValue.width { showBrush() } } }
-    private(set) var contentSize = CGSize.zero
-    private var center = CGPoint(x: 0.5, y: 0.5)
     private var dragStart: NSPoint?
     var showGrid = false { didSet { updateGrid() } }
-    var panning = false { didSet { if !panning { center = CGPoint(x: 0.5, y: 0.5) } } }
+    var panning = false { didSet { if panning != oldValue { updateGrid() } } }
+    /// Space is held: dragging moves the photo, whatever tool is on.
+    var hand = false { didSet { if hand != oldValue { showHand() } } }
+    private var dragging = false
     var compare = CompareMode.off { didSet { if compare != oldValue { updateDivider() } } }
     var split: CGFloat = 0.5 { didSet { if split != oldValue { updateDivider() } } }
     var picking = false { didSet { if picking != oldValue { window?.invalidateCursorRects(for: self) } } }
     var onPick: ((CGPoint) -> Void)?
     var onSplit: ((CGFloat, Bool) -> Void)?
-    var onPan: ((CGPoint) -> Void)?
+    /// How far to move, in pixels, and whether it came in steps from a wheel.
+    var onPan: ((CGSize, Bool) -> Void)?
     var onDrag: ((CGSize, Bool) -> Void)?
 
     init(engine: LiveEngine, channel: LiveChannel, inset: CGFloat) {
@@ -500,9 +662,27 @@ final class PhotoCanvas: NSView {
     private func showBrush() {
         guard let window else { return }
         window.invalidateCursorRects(for: self)
-        guard picking, brush > 0 || paintRadius > 0, window.isKeyWindow, let content = window.contentView else { return }
+        guard picking, !hand, !dragging, brush > 0 || paintRadius > 0, window.isKeyWindow, let content = window.contentView else { return }
         let p = window.mouseLocationOutsideOfEventStream
         if content.hitTest(content.superview?.convert(p, from: nil) ?? p) === self { brushCursor.set() }
+    }
+
+    private var underPointer: Bool {
+        guard let window, let content = window.contentView else { return false }
+        let p = window.mouseLocationOutsideOfEventStream
+        return content.hitTest(content.superview?.convert(p, from: nil) ?? p) === self
+    }
+
+    /// Space belongs to the photo only while the pointer is over it, so it still presses buttons elsewhere.
+    func takesSpace() -> Bool { hand || painting || underPointer }
+
+    private func showHand() {
+        window?.invalidateCursorRects(for: self)
+        guard !dragging else { return }
+        if hand { NSCursor.openHand.set() } else if underPointer {
+            NSCursor.arrow.set()
+            showBrush()
+        }
     }
 
     private var brushCursor: NSCursor {
@@ -544,6 +724,7 @@ final class PhotoCanvas: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         engine.attach(window == nil ? nil : metal, to: channel, inset: inset * scale)
+        if window != nil && channel == .main { engine.follow(self) }
         resize()
         if window != nil { onAttach?() }
     }
@@ -573,7 +754,6 @@ final class PhotoCanvas: NSView {
     var onAttach: (() -> Void)?
 
     func apply(_ r: LiveReport) {
-        contentSize = r.contentSize
         guard r.imageRect != imageRect else { return }
         imageRect = r.imageRect
         updateGrid()
@@ -607,6 +787,7 @@ final class PhotoCanvas: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
+        if hand || dragging { return addCursorRect(bounds, cursor: dragging ? .closedHand : .openHand) }
         if picking { return addCursorRect(bounds, cursor: brush > 0 || paintRadius > 0 ? brushCursor : .crosshair) }
         if compare == .split { addCursorRect(NSRect(x: dividerX - 14, y: 0, width: 28, height: bounds.height), cursor: .resizeLeftRight) }
     }
@@ -634,47 +815,52 @@ final class PhotoCanvas: NSView {
         grid.path = p
     }
 
-    private func pan(_ dx: CGFloat, _ dy: CGFloat) {
-        guard contentSize.width > 0, contentSize.height > 0 else { return }
-        func move(_ c: CGFloat, _ d: CGFloat, _ content: CGFloat, _ view: CGFloat) -> CGFloat {
-            guard content > view else { return 0.5 }
-            let edge = view / 2 / content
-            return min(max(c - d * scale / content, edge), 1 - edge)
-        }
-        let width = compare == .side ? CompareLayout.pane(metal.drawableSize).width : metal.drawableSize.width
-        center = CGPoint(x: move(center.x, dx, contentSize.width, width), y: move(center.y, dy, contentSize.height, metal.drawableSize.height))
-        onPan?(center)
-    }
+    /// Where the photo is right now, in pixels of its own pane.
+    var place: CGRect { engine.place ?? imageRect.offsetBy(dx: viewPixels.width - metal.drawableSize.width, dy: 0) }
 
-    var onZoom: ((CGFloat, CGPoint) -> Void)?
+    /// How much to zoom, where, and whether the movement is already smooth by itself.
+    var onZoom: ((CGFloat, CGPoint, Bool) -> Void)?
     var onSmartZoom: (() -> Void)?
     var insetPixels: CGFloat { inset * scale }
     var viewPixels: CGSize { compare == .side ? CompareLayout.pane(metal.drawableSize) : metal.drawableSize }
-    func setCenter(_ c: CGPoint) { center = c }
 
-    private func zoom(_ factor: CGFloat, _ event: NSEvent) {
+    private func zoom(_ factor: CGFloat, _ event: NSEvent, smooth: Bool) {
         let p = convert(event.locationInWindow, from: nil), shift = metal.drawableSize.width - viewPixels.width
         let x = p.x * scale
-        onZoom?(factor, CGPoint(x: shift > 0 && x >= shift ? x - shift : x, y: p.y * scale))
+        onZoom?(factor, CGPoint(x: shift > 0 && x >= shift ? x - shift : x, y: p.y * scale), smooth)
     }
 
-    override func magnify(with event: NSEvent) { zoom(max(1 + event.magnification, 0.2), event) }
+    override func magnify(with event: NSEvent) { zoom(max(1 + event.magnification, 0.2), event, smooth: true) }
 
     override func smartMagnify(with event: NSEvent) { onSmartZoom?() }
 
+    private var scrollZooms = false
+
     override func scrollWheel(with event: NSEvent) {
-        if event.modifierFlags.contains(.command) {
+        // What rolls on after the fingers left keeps doing what it started as.
+        if event.momentumPhase.isEmpty { scrollZooms = event.modifierFlags.contains(.command) }
+        if scrollZooms {
             let precise = event.hasPreciseScrollingDeltas
-            let d = event.scrollingDeltaY * (!precise && event.isDirectionInvertedFromDevice ? -1 : 1)
-            if d != 0 { zoom(exp(min(max(d * (precise ? 0.006 : 0.12), -0.5), 0.5)), event) }
+            var d = event.scrollingDeltaY * (!precise && event.isDirectionInvertedFromDevice ? -1 : 1)
+            // A slow wheel reports a tenth of a step. Every notch must be seen.
+            if !precise && d != 0 { d = d < 0 ? min(d, -1) : max(d, 1) }
+            if d != 0 { zoom(exp(min(max(d * (precise ? 0.006 : 0.12), -0.5), 0.5)), event, smooth: precise) }
             return
         }
-        guard panning else { return super.scrollWheel(with: event) }
-        let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
-        pan(event.scrollingDeltaX * k, -event.scrollingDeltaY * k)
+        // While framing, the photo stays where the crop is judged.
+        guard panning || !showGrid else { return super.scrollWheel(with: event) }
+        let precise = event.hasPreciseScrollingDeltas
+        func amount(_ d: CGFloat) -> CGFloat { (precise || d == 0 ? d : (d < 0 ? min(d, -1) : max(d, 1)) * 24) * scale }
+        let move = CGSize(width: amount(event.scrollingDeltaX), height: -amount(event.scrollingDeltaY))
+        if move != .zero { onPan?(move, !precise) }
     }
 
     override func mouseDown(with event: NSEvent) {
+        if hand {
+            dragging = true
+            NSCursor.closedHand.set()
+            return
+        }
         if picking && paintRadius > 0 {
             painting = true
             // Every position counts for a smooth stroke, not one per frame.
@@ -709,7 +895,10 @@ final class PhotoCanvas: NSView {
     override func mouseDragged(with event: NSEvent) {
         if painting { return paint(event, .moved) }
         if movingSplit { return moveSplit(event, ended: false) }
-        if panning { return pan(event.deltaX, -event.deltaY) }
+        if dragging || (panning && !picking) {
+            onPan?(CGSize(width: event.deltaX * scale, height: -event.deltaY * scale), false)
+            return
+        }
         guard let s = dragStart else { return }
         onDrag?(CGSize(width: event.locationInWindow.x - s.x, height: event.locationInWindow.y - s.y), false)
     }
@@ -719,6 +908,10 @@ final class PhotoCanvas: NSView {
             painting = false
             NSEvent.isMouseCoalescingEnabled = true
             return paint(event, .ended)
+        }
+        if dragging {
+            dragging = false
+            return showHand()
         }
         if movingSplit {
             movingSplit = false
