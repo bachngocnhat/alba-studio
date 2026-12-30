@@ -72,7 +72,7 @@ USB tethering has been tried with a real camera. The first RAW from a Sony model
 
 ## Where files are stored
 
-- Sessions: `~/Pictures/Alba Studio/<session name>`, with originals in `Originals` and exports in `Exports`. The app starts with an empty session; reopen earlier ones from the session menu.
+- Sessions: `~/Pictures/Alba Studio/<session name>`, with originals in `Originals` and exports in `Exports`. The app starts with an empty session; reopen earlier ones from the session menu. Adding a photo you edited before brings its latest edits back, as in Camera Raw.
 - Presets and frames: `~/Library/Application Support/Alba Studio`.
 - Photos added from a folder stay where they are. The app never changes your original photos.
 

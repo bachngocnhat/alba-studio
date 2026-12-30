@@ -460,8 +460,8 @@ final class AppModel {
             return QuitQuestion(text: tr("Đang chép ảnh sang thư mục sao lưu. Đóng app bây giờ thì có ảnh chưa được sao lưu.", "Photos are still being copied to the backup folder. If you quit now, some will not be backed up."), urgent: true)
         }
         guard changed else { return nil }
-        return QuitQuestion(text: tr("Các thay đổi trong “\(session.name)” đã được lưu. Lần mở sau, app bắt đầu bằng phiên trống. Muốn làm tiếp, hãy chọn phiên này trong mục “Mở lại phiên trước”.",
-                                     "Your changes in “\(session.name)” are saved. Next time the app starts with an empty session. To continue, choose this one under “Reopen a Previous Session”."), urgent: false)
+        return QuitQuestion(text: tr("Các thay đổi trong “\(session.name)” đã được lưu. Lần mở sau, app bắt đầu bằng phiên trống. Muốn làm tiếp, hãy thêm lại ảnh hoặc chọn phiên này trong mục “Mở lại phiên trước”. Các chỉnh sửa vẫn còn nguyên.",
+                                     "Your changes in “\(session.name)” are saved. Next time the app starts with an empty session. To continue, add the photos again or choose this session under “Reopen a Previous Session”. Your edits will still be there."), urgent: false)
     }
 
     private func saveInBackground() {
@@ -742,9 +742,18 @@ final class AppModel {
         let existing = Set(session.photos.map(\.path))
         let fresh = files.filter { !existing.contains($0.path) }
         guard !fresh.isEmpty else { return say(files.isEmpty ? tr("Không có ảnh nào đọc được", "No readable photos") : tr("Các ảnh này đã có trong phiên", "These photos are already in the session")) }
-        add(fresh.map { Photo(url: $0, originalName: $0.lastPathComponent, source: .folder, settings: session.defaults) }, select: true)
+        flush()
+        let past = PastEdits.find(fresh, in: library, current: session)
+        add(fresh.map {
+            var p = Photo(url: $0, originalName: $0.lastPathComponent, source: .folder, settings: past[$0] ?? session.defaults)
+            p.edited = past[$0] != nil
+            return p
+        }, select: true)
         if fresh.count > 1 { grid = true }
-        say(tr("Đã thêm \(fresh.count) ảnh", "Photos added: \(fresh.count)"))
+        let back = past.values.filter { $0 != EditSettings() }.count
+        if back == 0 { say(tr("Đã thêm \(fresh.count) ảnh", "Photos added: \(fresh.count)")) } else {
+            say(tr("Đã thêm \(fresh.count) ảnh, lấy lại chỉnh sửa lần trước của \(back) ảnh", "Photos added: \(fresh.count). Earlier edits restored: \(back)"))
+        }
     }
 
     func chooseFiles() {
@@ -1130,7 +1139,7 @@ final class AppModel {
         flush()
         let ids = Set(targets)
         let next = focus.flatMap(index).flatMap { i in session.photos[(i + 1)...].first { !ids.contains($0.id) }?.id }
-        session.photos.removeAll { ids.contains($0.id) }
+        session.remove(Set(ids))
         ids.forEach { thumbnails.remove($0) }
         focus = next ?? session.photos.last?.id
         selection = focus.map { [$0] } ?? []

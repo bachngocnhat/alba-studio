@@ -1127,6 +1127,64 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(PresetAdvisor.change(warm, gray, gray: false), tr("lạnh hơn", "cooler"))
     }
 
+    func testAddingAPhotoAgainFindsItsLatestEdits() throws {
+        let fm = FileManager.default, library = temp.appendingPathComponent("Library"), place = temp.appendingPathComponent("Card")
+        try fm.createDirectory(at: place, withIntermediateDirectories: true)
+        func shoot(_ url: URL, _ time: String, by name: String = "Camera") throws {
+            let g = CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            let d = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+            CGImageDestinationAddImage(d, g.makeImage()!, [kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: time], kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: name]] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(d))
+        }
+        func session(_ name: String, _ url: URL, _ amount: Double?, age: Double) throws -> Session {
+            var s = Session(name: name, folder: library.appendingPathComponent(name)), p = Photo(url: url, originalName: url.lastPathComponent, source: .folder, settings: EditSettings())
+            p.info = ImageLoader.info(url)
+            if let amount { p.settings.presetAmount = amount; p.edited = true }
+            s.photos = [p]
+            try s.save()
+            try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: s.file.path)
+            return s
+        }
+        let a = place.appendingPathComponent("DSC1.jpg")
+        try shoot(a, "2026:12:01 10:00:00")
+        XCTAssertTrue(PastEdits.find([a], in: library).isEmpty)
+        _ = try session("C", a, 0.2, age: 300)
+        _ = try session("A", a, 0.5, age: 200)
+        var last = try session("B", a, nil, age: 100)
+        try Data("broken".utf8).write(to: library.appendingPathComponent("B").appendingPathComponent("note.txt"))
+        XCTAssertEqual(PastEdits.find([a], in: library)[a]?.presetAmount, 0.5, "the newest edited one, not the newest session")
+
+        // The open session wins, also after the photo was taken out of it and the session was saved.
+        last.photos[0].settings.presetAmount = 0.7
+        last.photos[0].edited = true
+        XCTAssertEqual(PastEdits.find([a], in: library, current: last)[a]?.presetAmount, 0.7)
+        last.remove([last.photos[0].id])
+        XCTAssertTrue(last.photos.isEmpty)
+        XCTAssertEqual(PastEdits.find([a], in: library, current: last)[a]?.presetAmount, 0.7)
+        try last.save()
+        XCTAssertEqual(PastEdits.find([a], in: library)[a]?.presetAmount, 0.7)
+
+        // Moved: found. Another shot with the same name, or a file exported by this app: not found.
+        let moved = temp.appendingPathComponent("DSC1.jpg")
+        try fm.copyItem(at: a, to: moved)
+        XCTAssertEqual(PastEdits.find([moved], in: library)[moved]?.presetAmount, 0.7)
+        try fm.removeItem(at: moved)
+        try shoot(moved, "2026:12:01 10:00:00", by: "Alba Studio")
+        XCTAssertNil(PastEdits.find([moved], in: library)[moved])
+        try fm.removeItem(at: a)
+        try shoot(a, "2026:12:02 09:00:00")
+        XCTAssertEqual(Int64(try Data(contentsOf: a).count), last.removed?.first?.info.fileSize, "same size, so only the time tells them apart")
+        XCTAssertNil(PastEdits.find([a], in: library)[a])
+    }
+
+    func testOldSessionsStillOpen() throws {
+        var s = Session(name: "Old", folder: temp.appendingPathComponent("Old"))
+        s.photos = [Photo(url: temp.appendingPathComponent("x.jpg"), originalName: "x.jpg", source: .folder, settings: EditSettings())]
+        try s.save()
+        XCTAssertFalse(try String(contentsOf: s.file, encoding: .utf8).contains("removed"))
+        XCTAssertEqual(try Session.load(s.folderURL), s)
+    }
+
     func testCollageLayoutsFillThePage() {
         for n in Collage.counts {
             for (i, cells) in Collage.layouts(n).enumerated() {

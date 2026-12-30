@@ -41,6 +41,8 @@ public struct Session: Codable, Equatable, Sendable {
     public var counter = 0
     public var photos: [Photo] = []
     public var defaults = EditSettings()
+    /// Edited photos that were taken out, so adding one again brings its edits back.
+    public private(set) var removed: [Photo]?
 
     public init(name: String, folder: URL) {
         self.name = name
@@ -51,6 +53,17 @@ public struct Session: Codable, Equatable, Sendable {
     public var originals: URL { folderURL.appendingPathComponent("Originals") }
     public var exports: URL { folderURL.appendingPathComponent("Exports") }
     public var file: URL { folderURL.appendingPathComponent("session.json") }
+
+    public mutating func remove(_ ids: Set<UUID>) {
+        let gone = photos.filter { ids.contains($0.id) }
+        photos.removeAll { ids.contains($0.id) }
+        let kept = (removed ?? []).filter { old in !gone.contains { $0.path == old.path } } + gone.filter(\.edited).map {
+            var p = $0
+            p.analysis = nil
+            return p
+        }
+        removed = kept.isEmpty ? nil : kept
+    }
 
     public func save() throws {
         try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: true)
