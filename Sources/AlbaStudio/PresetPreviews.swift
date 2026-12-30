@@ -5,6 +5,10 @@ import SwiftUI
 @MainActor @Observable
 final class PresetPreviews {
     private(set) var images: [String: CGImage] = [:]
+    /// Presets that suit the current photo, best first.
+    private(set) var suggestions: [PresetAdvisor.Suggestion] = []
+    @ObservationIgnored private var asked: Question?
+    @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var key: Key?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let worker = PreviewWorker()
@@ -18,8 +22,39 @@ final class PresetPreviews {
         var presets: [Preset]
     }
 
+    /// Only what changes the answer, so the list stays still while other settings move.
+    struct Question: Equatable {
+        var photo: UUID
+        var automatic: Bool
+        var manual: Adjustments
+        var analysis: PhotoAnalysis
+        var presets: [Preset]
+    }
+
+    private func suggest(_ model: AppModel, _ p: Photo) {
+        guard let analysis = p.analysis else {
+            if asked?.photo != p.id { (asked, suggestions) = (nil, []) }
+            return
+        }
+        let s = model.settings
+        let new = Question(photo: p.id, automatic: s.autoEnabled, manual: s.manual, analysis: analysis, presets: model.presets)
+        if new == asked { return }
+        if new.photo != asked?.photo { suggestions = [] }
+        asked = new
+        asking?.cancel()
+        let luts = Dictionary(model.presets.compactMap { q in model.presetStore.lut(for: q).map { (q.id, $0) } }) { a, _ in a }
+        let url = p.url, worker = worker, pipeline = model.pipeline
+        asking = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            if Task.isCancelled { return }
+            let found = await worker.suggest(url, new.presets, s, analysis, luts, pipeline)
+            if !Task.isCancelled { self?.suggestions = found }
+        }
+    }
+
     func update(_ model: AppModel) {
         guard model.tool == .preset, let p = model.photo else { return }
+        suggest(model, p)
         var s = model.settings
         s.presetID = nil
         s.presetAmount = 1
@@ -68,6 +103,15 @@ final class PreviewWorker: @unchecked Sendable {
                     }
                 }
                 next.resume(returning: out)
+            }
+        }
+    }
+
+    func suggest(_ url: URL, _ presets: [Preset], _ settings: EditSettings, _ analysis: PhotoAnalysis, _ luts: [String: CubeLUT], _ pipeline: RenderPipeline) async -> [PresetAdvisor.Suggestion] {
+        await withCheckedContinuation { next in
+            queue.async { [self] in
+                let pixels = autoreleasepool { (try? pipeline.small(url)).map { PresetAdvisor.pixels($0, context: renderer.context) } ?? [] }
+                next.resume(returning: PresetAdvisor.suggest(presets, pixels: pixels, settings: settings, analysis: analysis) { luts[$0.id] })
             }
         }
     }

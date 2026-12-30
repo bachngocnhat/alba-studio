@@ -332,18 +332,14 @@ struct PresetPanel: View {
         }
         VStack(alignment: .leading, spacing: 2) {
             row(nil)
+            let suggested = model.usesDefaults ? [] : model.previews.suggestions.compactMap { s in model.presets.first { $0.id == s.id }.map { (preset: $0, reason: s.reason) } }
+            if !suggested.isEmpty {
+                header(tr("Gợi ý cho ảnh này", "Suggested for this photo"), Self.suggestions, suggested.count)
+                if !closed.contains(Self.suggestions) { ForEach(suggested, id: \.preset.id) { row($0.preset, reason: $0.reason) } }
+            }
             ForEach(model.presetGroups, id: \.0) { g in
-                let open = !closed.contains(g.0)
-                Button { if open { closed.insert(g.0) } else { closed.remove(g.0) } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(open ? 90 : 0))
-                        Text(g.0)
-                        Spacer()
-                        Text("\(g.1.count)").monospacedDigit()
-                    }
-                    .font(.caption).foregroundStyle(.secondary).padding(.top, 10).padding(.bottom, 2).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                if open { ForEach(g.1) { row($0) } }
+                header(g.0, g.0, g.1.count)
+                if !closed.contains(g.0) { ForEach(g.1) { row($0) } }
             }
         }
         .help(tr("Dùng phím ↑ ↓ để đổi preset", "Use the ↑ ↓ keys to change presets"))
@@ -362,6 +358,21 @@ struct PresetPanel: View {
         }
     }
 
+    private static let suggestions = "suggestions"
+
+    private func header(_ title: String, _ key: String, _ count: Int) -> some View {
+        let open = !closed.contains(key)
+        return Button { if open { closed.insert(key) } else { closed.remove(key) } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(open ? 90 : 0))
+                Text(title)
+                Spacer()
+                Text("\(count)").monospacedDigit()
+            }
+            .font(.caption).foregroundStyle(.secondary).padding(.top, 10).padding(.bottom, 2).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
     private func star(_ p: Preset) -> some View {
         let on = model.favorites.contains(p.id)
         let help = on ? tr("Bỏ khỏi yêu thích", "Remove from Favorites") : tr("Thêm vào yêu thích", "Add to Favorites")
@@ -376,12 +387,15 @@ struct PresetPanel: View {
         .accessibilityLabel(help)
     }
 
-    private func row(_ p: Preset?) -> some View {
+    private func row(_ p: Preset?, reason: String? = nil) -> some View {
         let on = model.settings.presetID == p?.id
         return Button { model.choosePreset(on ? nil : p?.id) } label: {
             HStack {
                 PresetPicture(id: p?.id ?? PresetPreviews.none, icon: p == nil ? "circle.slash" : p?.lutFile != nil ? "cube" : "camera.filters")
-                Text(p?.name ?? tr("Không dùng preset", "No preset")).lineLimit(2).multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p?.name ?? tr("Không dùng preset", "No preset")).lineLimit(reason == nil ? 2 : 1)
+                    if let reason { Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85) }
+                }.multilineTextAlignment(.leading)
                 Spacer()
                 if let p, !p.ignored.isEmpty { Image(systemName: "info.circle").foregroundStyle(.secondary).help(tr("Không hỗ trợ: ", "Not supported: ") + p.ignoredTitles.joined(separator: ", ")) }
                 if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
@@ -393,7 +407,7 @@ struct PresetPanel: View {
         .overlay(alignment: .trailing) { if let p { star(p) } }
         .onHover { inside in if inside { hovered = p?.id } else if hovered == p?.id { hovered = nil } }
         .help(on && p != nil ? tr("Bấm lần nữa để bỏ preset", "Click again to remove the preset") : p?.name ?? "")
-        .id("preset-\(p?.id ?? "none")")
+        .id((reason == nil ? "preset-" : "suggested-") + (p?.id ?? "none"))
         .contextMenu {
             if let p { Button(model.favorites.contains(p.id) ? tr("Bỏ khỏi yêu thích", "Remove from Favorites") : tr("Thêm vào yêu thích", "Add to Favorites")) { model.toggleFavorite(p.id) } }
             if let p, !p.builtIn {

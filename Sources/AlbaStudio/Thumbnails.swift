@@ -79,6 +79,7 @@ private struct ThumbFace: View, Equatable {
             Button(tr("Dán chỉnh sửa", "Paste Edits")) { pick(); model.pasteEdits() }.disabled(model.clipboard == nil)
             if model.selection.count > 1, model.selection.contains(id) {
                 Button(tr("Khớp màu theo ảnh đang xem", "Match Selected to This Photo")) { model.matchSelected() }.disabled(!model.canMatch)
+                if model.canCollage { Button(tr("Ghép các ảnh đang chọn…", "Collage Selected Photos…")) { model.startCollage() } }
             }
             Divider()
             Button(tr("Hiện file gốc trong Finder", "Show Original File in Finder")) { model.index(id).map { NSWorkspace.shared.activateFileViewerSelecting([model.session.photos[$0].url]) } }

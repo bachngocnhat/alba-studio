@@ -1070,4 +1070,146 @@ final class CoreTests: XCTestCase {
         s.spots = [spot]
         XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(s)).spots, [spot])
     }
+
+    private func flat(_ parts: [(SIMD3<Float>, Int)]) -> [SIMD3<Float>] {
+        parts.flatMap { c, n in Array(repeating: SIMD3(ColorBaker.toLinear(c.x), ColorBaker.toLinear(c.y), ColorBaker.toLinear(c.z)), count: n) }
+    }
+
+    func testEveryBuiltInPresetHasAHome() {
+        let ids = Set(PresetStore(folder: temp).all.filter(\.builtIn).map { $0.id.replacingOccurrences(of: "builtin.", with: "") })
+        XCTAssertEqual(ids, Set(PresetAdvisor.homes.keys))
+        for (id, home) in PresetAdvisor.homes { XCTAssertLessThanOrEqual(home.values.reduce(0, +), 1.06, id) }
+    }
+
+    func testSuggestionsFollowThePhoto() {
+        let presets = PresetStore(folder: temp).all
+        func ask(_ pixels: [SIMD3<Float>], _ analysis: PhotoAnalysis = PhotoAnalysis()) -> [String] {
+            PresetAdvisor.suggest(presets, pixels: pixels, settings: EditSettings(), analysis: analysis).map { $0.id.replacingOccurrences(of: "builtin.", with: "") }
+        }
+        let forest = flat([(SIMD3(0.2, 0.36, 0.18), 700), (SIMD3(0.75, 0.77, 0.78), 300)])
+        let sunset = flat([(SIMD3(0.75, 0.6, 0.5), 600), (SIMD3(0.35, 0.25, 0.18), 400)])
+        let blossom = flat([(SIMD3(0.85, 0.5, 0.68), 400), (SIMD3(0.25, 0.38, 0.24), 600)])
+        XCTAssertTrue(ask(forest).contains { ["gr.highland", "country.summer", "film.superia"].contains($0) })
+        XCTAssertTrue(["country.dusk", "country.late", "film.gold", "vintage.70s", "fuji.nostalgic"].contains(ask(sunset)[0]))
+        XCTAssertTrue(ask(blossom).prefix(2).contains("country.cherry"))
+        let velvet = flat([(SIMD3(0.55, 0.1, 0.12), 400), (SIMD3(0.09, 0.05, 0.05), 600)])
+        XCTAssertEqual(ask(velvet)[0], "concept.velvet")
+        XCTAssertFalse(ask(blossom).contains("concept.velvet"))
+        XCTAssertFalse(ask(sunset).contains("concept.velvet"))
+
+        var portrait = PhotoAnalysis()
+        portrait.faces = [FaceMark(outline: [CGPoint(x: 0.4, y: 0.6), CGPoint(x: 0.6, y: 0.8)], holes: [], height: 0.2, skin: [0.6, 0.36, 0.26])]
+        let person = ask(flat([(SIMD3(0.8, 0.63, 0.55), 300), (SIMD3(0.55, 0.54, 0.52), 700)]), portrait)
+        XCTAssertTrue(["fair", "concept", "film", "fuji"].contains { person[0].hasPrefix($0) }, person[0])
+
+        for list in [ask(forest), ask(sunset), ask(blossom), person] {
+            XCTAssertEqual(list.count, 5)
+            XCTAssertEqual(Set(list).count, 5)
+            XCTAssertLessThanOrEqual(list.filter { id in presets.first { $0.id == "builtin." + id }!.adjustments.grayscale }.count, 1)
+        }
+        XCTAssertEqual(ask(forest), ask(forest))
+        XCTAssertTrue(ask([]).isEmpty)
+        XCTAssertEqual(PresetAdvisor.suggest(Array(presets.prefix(2)), pixels: forest, settings: EditSettings(), analysis: PhotoAnalysis()).count, 2)
+    }
+
+    func testSuggestionsIgnoreTheChosenPreset() {
+        let presets = PresetStore(folder: temp).all, pixels = flat([(SIMD3(0.4, 0.5, 0.7), 500), (SIMD3(0.5, 0.48, 0.45), 500)])
+        var s = EditSettings()
+        let before = PresetAdvisor.suggest(presets, pixels: pixels, settings: s, analysis: PhotoAnalysis())
+        s.presetID = "builtin.film.gold"
+        s.presetAmount = 0.4
+        XCTAssertEqual(before, PresetAdvisor.suggest(presets, pixels: pixels, settings: s, analysis: PhotoAnalysis()))
+        XCTAssertTrue(before.allSatisfy { !$0.reason.isEmpty })
+
+        let gray = [SIMD3<Float>](repeating: SIMD3(0.5, 0.5, 0.5), count: 50), warm = [SIMD3<Float>](repeating: SIMD3(0.56, 0.5, 0.42), count: 50)
+        XCTAssertNil(PresetAdvisor.change(gray, gray, gray: false))
+        XCTAssertEqual(PresetAdvisor.change(gray, warm, gray: false), tr("ấm hơn", "warmer"))
+        XCTAssertEqual(PresetAdvisor.change(warm, gray, gray: false), tr("lạnh hơn", "cooler"))
+    }
+
+    func testCollageLayoutsFillThePage() {
+        for n in Collage.counts {
+            for (i, cells) in Collage.layouts(n).enumerated() {
+                XCTAssertEqual(cells.count, n)
+                XCTAssertEqual(cells.reduce(0) { $0 + $1.width * $1.height }, 1, accuracy: 1e-6, "\(n) \(i)")
+                for a in 0..<n { for b in 0..<a { let c = cells[a].intersection(cells[b]); XCTAssertTrue(c.isNull || c.width * c.height < 1e-6, "\(n) \(i)") } }
+            }
+        }
+        XCTAssertTrue(Collage.plan(CollageSettings(), count: 5, size: CGSize(width: 100, height: 100)).cells.isEmpty)
+        for style in CollageSettings.Style.allCases { for shape in CollageSettings.Shape.allCases { for place in CollageSettings.TextPlace.allCases { for n in Collage.counts {
+            var s = CollageSettings()
+            (s.style, s.shape, s.textPlace, s.title, s.subtitle, s.margin, s.gap) = (style, shape, place, "A", "b", 12, 6)
+            for l in 0..<Collage.layoutCount(s, n) {
+                s.layout = l
+                let small = Collage.plan(s, count: n, size: shape.size), big = Collage.plan(s, count: n, size: CGSize(width: shape.size.width * 3, height: shape.size.height * 3))
+                let page = CGRect(origin: .zero, size: shape.size).insetBy(dx: -0.01, dy: -0.01)
+                XCTAssertEqual(small.cells.count, n)
+                for (a, b) in zip(small.cells, big.cells) {
+                    XCTAssertTrue(page.contains(a) && a.width > 60 && a.height > 60, "\(style) \(shape) \(place) \(n) \(l) \(a)")
+                    XCTAssertEqual(a.minX * 3, b.minX, accuracy: 0.01)
+                    XCTAssertEqual(a.height * 3, b.height, accuracy: 0.01)
+                    if place != .over { XCTAssertFalse(a.intersects(small.text)) }
+                }
+            }
+        } } } }
+    }
+
+    func testCollagePhotosAlwaysCoverTheirCell() {
+        let cell = CGRect(x: 30, y: 50, width: 200, height: 320)
+        for image in [CGSize(width: 600, height: 400), CGSize(width: 400, height: 600), CGSize(width: 500, height: 800)] {
+            for center in [CGPoint.zero, CGPoint(x: 1, y: 1), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.2, y: 0.9)] { for zoom in [0.3, 1, 2.5] {
+                XCTAssertTrue(Collage.cover(cell, image, CollagePlace(center: center, zoom: zoom)).insetBy(dx: -0.01, dy: -0.01).contains(cell))
+            } }
+        }
+        let image = CGSize(width: 600, height: 400), start = CollagePlace(zoom: 2)
+        let before = Collage.cover(cell, image, start), after = Collage.cover(cell, image, Collage.moved(start, by: CGSize(width: 25, height: -14), cell: cell, image: image))
+        XCTAssertEqual(after.minX - before.minX, 25, accuracy: 0.01)
+        XCTAssertEqual(after.minY - before.minY, -14, accuracy: 0.01)
+        let far = Collage.moved(start, by: CGSize(width: 9000, height: 0), cell: cell, image: image)
+        let back = Collage.moved(far, by: CGSize(width: -10, height: 0), cell: cell, image: image)
+        XCTAssertEqual(Collage.cover(cell, image, back).minX, cell.minX - 10, accuracy: 0.01)
+    }
+
+    func testCollageIsSavedAsSeen() throws {
+        func plainPhoto(_ name: String, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ w: Int, _ h: Int) -> URL {
+            let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            c.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+            c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            return write(c.makeImage()!, name, type: .png)
+        }
+        let urls = [plainPhoto("r.png", 0.8, 0.2, 0.2, 900, 600), plainPhoto("g.png", 0.2, 0.7, 0.2, 600, 900), plainPhoto("b.png", 0.2, 0.2, 0.8, 700, 700)]
+        var plain = EditSettings()
+        plain.autoEnabled = false
+        plain.frame.kind = .polaroid
+        let photos = urls.map { (url: $0, request: RenderRequest(settings: plain, analysis: PhotoAnalysis()), info: ImageLoader.info($0), place: CollagePlace()) }
+        for style in CollageSettings.Style.allCases {
+            var s = CollageSettings()
+            (s.style, s.layout, s.shape, s.paper, s.title) = (style, 1, .square, "F3ECE0", "Nắng Ệ")
+            let out = temp.appendingPathComponent("\(style).jpg")
+            try Collage.export(s, photos, scale: 1, quality: 1, to: out, renderer: renderer)
+            let size = CGSize(width: 1080, height: 1080), image = try ImageLoader.load(out)
+            XCTAssertEqual(image.extent.size, size)
+            var px = [UInt8](repeating: 0, count: 1080 * 1080 * 4)
+            renderer.context.render(image, toBitmap: &px, rowBytes: 1080 * 4, bounds: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            func at(_ x: CGFloat, _ y: CGFloat) -> [Int] { (0..<3).map { Int(px[(Int(y) * 1080 + Int(x)) * 4 + $0]) } }
+            for (cell, want) in zip(Collage.plan(s, count: 3, size: size).cells, [[204, 51, 51], [51, 179, 51], [51, 51, 204]]) {
+                for (x, y) in [(cell.midX, cell.midY), (cell.minX + 4, cell.minY + 4), (cell.maxX - 5, cell.maxY - 5)] {
+                    for (a, b) in zip(at(x, y), want) { XCTAssertEqual(a, b, accuracy: 6, "\(style)") }
+                }
+            }
+            for (a, b) in zip(at(6, 6), [243, 236, 224]) { XCTAssertEqual(a, b, accuracy: 4) }
+        }
+        XCTAssertThrowsError(try Collage.export(CollageSettings(), [photos[0]], scale: 1, quality: 1, to: temp.appendingPathComponent("one.jpg"), renderer: renderer))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temp.path).filter { $0.hasSuffix(".tmp") }, [])
+    }
+
+    func testCollageFontsHoldVietnamese() {
+        let letters = Array("ĂÂĐÊÔƠƯăâđêôơưẤẦẨẪẬắằẳẵặẾỀỂỄỆốồổỗộỚỜỞỠỢứừửữựỲÝỶỸỴàáảãạ".utf16)
+        for face in CollageSettings.Face.allCases { for name in [face.bold, face.plain] {
+            let font = CTFontCreateWithName(name as CFString, 20, nil)
+            var glyphs = [CGGlyph](repeating: 0, count: letters.count)
+            XCTAssertTrue(CTFontGetGlyphsForCharacters(font, letters, &glyphs, letters.count), name)
+            XCTAssertEqual(CTFontCopyPostScriptName(font) as String, name)
+        } }
+    }
 }

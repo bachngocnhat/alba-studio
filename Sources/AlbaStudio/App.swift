@@ -43,6 +43,7 @@ struct AlbaStudioApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(tr("Phiên chụp mới…", "New Session…")) { model.showSession = true }.keyboardShortcut("n")
                 Button(tr("Thêm ảnh…", "Add Photos…")) { model.chooseFiles() }.keyboardShortcut("o")
+                Button(tr("Ghép ảnh…", "Collage…")) { model.startCollage() }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(model.session.photos.count < 2)
                 Button(tr("Xuất ảnh…", "Export…")) { model.showExport = true }.keyboardShortcut("e").disabled(model.session.photos.isEmpty)
             }
             CommandGroup(replacing: .undoRedo) {

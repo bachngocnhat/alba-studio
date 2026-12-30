@@ -158,6 +158,7 @@ final class AppModel {
     }
     var showExport = false { didSet { if showExport && !oldValue && !export.running { export = ExportProgress() } } }
     var showSession = false
+    var collage: CollageEditor?
     var importing = 0
     var clipboard: EditSettings?
     var pasteWarning = false
@@ -1346,4 +1347,18 @@ final class AppModel {
     }
 
     func cancelExport() { exportCancelled = true }
+
+    var canCollage: Bool { Collage.counts.contains(targets.count) }
+
+    func startCollage() {
+        flush()
+        let ids = targets
+        guard Collage.counts.contains(ids.count) else {
+            return say(tr("Hãy chọn từ 2 đến 4 ảnh để ghép. Giữ ⌘ và bấm để chọn thêm.", "Select 2 to 4 photos for a collage. Hold ⌘ and click to add more."))
+        }
+        guard !ids.contains(where: broken.contains) else { return say(tr("Có ảnh không đọc được trong các ảnh đang chọn", "One of the selected photos can't be read")) }
+        collage = CollageEditor(session.photos.filter { ids.contains($0.id) }.map { p in
+            CollageEditor.Item(photo: p, request: Collage.plain(request(p.settings, p.analysis, p.info)))
+        }, pipeline.renderer)
+    }
 }

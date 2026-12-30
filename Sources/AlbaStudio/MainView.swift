@@ -45,6 +45,7 @@ struct MainView: View {
         }
         .sheet(isPresented: $model.showExport) { ExportSheet() }
         .sheet(isPresented: $model.showSession) { SessionSheet() }
+        .sheet(item: $model.collage) { CollageSheet(editor: $0) }
         .confirmationDialog(tr("Có ảnh đã được sửa riêng", "Some photos have their own edits"), isPresented: $model.pasteWarning) {
             Button(tr("Ghi đè chỉnh sửa", "Overwrite Edits"), role: .destructive) { model.pasteEdits(confirmed: true) }
             Button(tr("Hủy", "Cancel"), role: .cancel) {}
@@ -82,6 +83,7 @@ struct MainView: View {
             ViewToggles()
             OutputMenu()
             AppearanceMenu()
+            CollageButton()
             ExportButton()
         }
     }
@@ -146,6 +148,15 @@ struct AppearanceMenu: View {
             }.pickerStyle(.inline)
         } label: { Label(tr("Giao diện", "Appearance"), systemImage: model.theme.icon) }
         .help(tr("Sáng, tối và vị trí thanh công cụ", "Appearance, panel side and language"))
+    }
+}
+
+struct CollageButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Button { model.startCollage() } label: { Label(tr("Ghép ảnh", "Collage"), systemImage: "rectangle.3.group") }
+            .disabled(model.session.photos.count < 2)
+            .help(tr("Ghép 2 đến 4 ảnh đang chọn thành một ảnh (⇧⌘G)", "Put the 2 to 4 selected photos in one picture (⇧⌘G)"))
     }
 }
 

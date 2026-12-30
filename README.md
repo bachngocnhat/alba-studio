@@ -8,8 +8,9 @@ A native Mac app for tethered shooting. Photos appear as you shoot, get an autom
 - **RAW editing:** automatic light and color, tone and color sliders, grain, blur, noise reduction, horizon leveling and cropping.
 - **Subject and background:** the subject is separated automatically, with its own brightness slider and one for the background. When a photo has several, click each person, animal or thing to choose which ones are lit.
 - **Brush:** paint over any part of a photo and change only its light, color and sharpness, with up to 8 areas. The brush can follow the color under it so paint stays on the object.
-- **Presets:** 49 looks (concept portrait, Japanese countryside, compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs, builds a preset from sample photos you like, and pins your favorites to the top.
+- **Presets:** 50 looks (concept portrait, Japanese countryside, compact-camera film, fair pink skin, Fujifilm style, Ricoh GR style, film stocks, vintage), plus 6 basic ones. Imports Camera Raw `.xmp` and `.dng` presets and `.cube` LUTs, builds a preset from sample photos you like, and pins your favorites to the top. Five presets are suggested for each photo from its colors, light and skin tone.
 - **Frames:** plain border, Polaroid, film frames with worn edges and stains (including a thin rough white scan border), a white "Shot on" frame with the camera name and shooting data, and your own transparent PNG frames.
+- **Collage:** put 2 to 4 photos in one picture, as a magazine page or a film strip, with your own title, in Instagram sizes up to 3240 pixels wide.
 - **Batch work:** copy edits across photos, match brightness and skin tone across a set, and export many at once as JPEG or 16-bit TIFF, with optional `.xmp` files for Camera Raw.
 - **Studio tools:** external display output, histogram, clipping warnings, free panning in every direction, zoom up to 1600%, before/after comparison and a second copy of the originals.
 - **Languages:** English and Vietnamese. Change it from the appearance menu in the toolbar.
@@ -64,6 +65,7 @@ USB tethering has been tried with a real camera. The first RAW from a Sony model
 | ⌘\ / ⇧⌘\ | Compare in a split view / side by side |
 | ⌘J | Clipping warning |
 | ⇧⌘C / ⇧⌘V | Copy / paste edits |
+| ⇧⌘G | Collage of the 2 to 4 selected photos |
 | ⇧⌘M | Match the selected photos to the one you are viewing |
 | ← / → or ⌘← / ⌘→ | Previous / next photo |
 | ↑ / ↓ | Previous / next preset, in the Preset panel |

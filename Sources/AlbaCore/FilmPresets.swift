@@ -51,6 +51,13 @@ extension Preset {
                 $0.gradeShadow = GradeZone(hue: 20, saturation: 2); $0.gradeMidtone = GradeZone(hue: 22, saturation: 5); $0.gradeHighlight = GradeZone(hue: 38, saturation: 10)
                 $0.texture = -8; $0.vignette = -8
             },
+            make(concept, "concept.velvet", tr("Đỏ nhung cung đình", "Royal red velvet")) {
+                $0.contrast = 8; $0.highlights = -42; $0.saturation = -4
+                $0.curve = [CurvePoint(0, 11), CurvePoint(40, 29), CurvePoint(90, 78), CurvePoint(140, 142), CurvePoint(200, 203), CurvePoint(255, 236)]
+                $0.hue = [-7, -54, -32, -10, 6, -6, 0, 10]; $0.bandSaturation = [-26, -42, -26, -20, -4, 8, -20, -6]; $0.bandLuminance = [-15, 42, 10, -20, -6, -8, -6, -8]
+                $0.gradeShadow = GradeZone(hue: 2, saturation: 6); $0.gradeMidtone = GradeZone(hue: 5, saturation: 4); $0.gradeHighlight = GradeZone(hue: 2, saturation: 6)
+                $0.texture = -8; $0.vignette = -22
+            },
 
             make(country, "country.cherry", tr("Mùa hoa Tớ Dày", "Wild cherry season")) {
                 $0.contrast = 8; $0.highlights = -14; $0.saturation = -6
