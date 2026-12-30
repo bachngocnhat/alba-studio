@@ -44,7 +44,21 @@ extension Preset {
                 $0.curveBlue = [CurvePoint(0, 0), CurvePoint(64, 61), CurvePoint(192, 190), CurvePoint(255, 250)]
                 $0.clarity = -8; $0.texture = -5; $0.grain = 8; $0.vignette = -15
             },
+            make(concept, "concept.mum", tr("Cúc hồng áo dài", "Pink chrysanthemum")) {
+                $0.contrast = 8; $0.highlights = -30; $0.saturation = -12
+                $0.curve = [CurvePoint(0, 0), CurvePoint(36, 22), CurvePoint(66, 64), CurvePoint(118, 146), CurvePoint(170, 197), CurvePoint(215, 226), CurvePoint(255, 250)]
+                $0.hue = [4, -14, -44, 30, -4, -28, 24, 26]; $0.bandSaturation = [-10, -26, -58, -42, -22, -24, -28, -22]; $0.bandLuminance = [8, 26, 8, -34, 6, 8, 8, 20]
+                $0.gradeShadow = GradeZone(hue: 20, saturation: 2); $0.gradeMidtone = GradeZone(hue: 22, saturation: 5); $0.gradeHighlight = GradeZone(hue: 38, saturation: 10)
+                $0.texture = -8; $0.vignette = -8
+            },
 
+            make(country, "country.cherry", tr("Mùa hoa Tớ Dày", "Wild cherry season")) {
+                $0.contrast = 8; $0.highlights = -14; $0.saturation = -6
+                $0.curve = [CurvePoint(0, 13), CurvePoint(38, 38), CurvePoint(94, 90), CurvePoint(153, 153), CurvePoint(205, 213), CurvePoint(255, 252)]
+                $0.hue = [14, -14, -8, 26, -22, -8, 0, 64]; $0.bandSaturation = [-4, -10, -36, -26, -26, -36, -16, -20]; $0.bandLuminance = [4, 4, -10, -22, -12, 4, 4, 8]
+                $0.gradeShadow = GradeZone(hue: 150, saturation: 6); $0.gradeMidtone = GradeZone(hue: 5, saturation: 3); $0.gradeHighlight = GradeZone(hue: 258, saturation: 14)
+                $0.clarity = -4; $0.vignette = -8
+            },
             make(country, "country.dusk", tr("Chiều tà", "Golden dusk")) {
                 $0.temperature = 25; $0.tint = -9; $0.saturation = 0; $0.curve = [CurvePoint(0, 9), CurvePoint(55, 44), CurvePoint(128, 114), CurvePoint(200, 178), CurvePoint(255, 222)]
                 $0.hue = [6, 1, -36, -41, -24, -35, -21, 0]; $0.bandSaturation = [-10, 20, -11, -17, 9, 1, 1, 0]; $0.bandLuminance = [-20, -14, -28, -15, 2, 12, 7, 0]
