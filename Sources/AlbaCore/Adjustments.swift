@@ -257,7 +257,7 @@ public struct PhotoAnalysis: Codable, Equatable, Sendable {
     public var parts: Data?
     /// Small JPEG the brush compares colors with. Made when the brush is first used on the photo.
     public var guide: Data?
-    public var needsFaces: Bool { faces?.contains { $0.parts?.teeth == nil } ?? true }
+    public var needsFaces: Bool { faces?.contains { $0.parts?.teeth?.outdated ?? true } ?? true }
     public var needsUpdate: Bool { needsFaces || subject == nil || parts == nil }
     public init() {}
 

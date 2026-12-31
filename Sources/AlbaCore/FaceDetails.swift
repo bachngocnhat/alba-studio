@@ -10,7 +10,21 @@ public struct TeethMark: Codable, Equatable, Sendable {
     public var cells: Data
     public var lip: Double
     public var tooth: Double
+    /// How the teeth were found. Marks made in an older way are found again.
+    private var way: Int?
+    private static let current = 2
+    public var outdated: Bool { way != Self.current }
     public static let none = TeethMark(box: .zero, width: 0, height: 0, cells: Data(), lip: 0, tooth: 0)
+
+    init(box: CGRect, width: Int, height: Int, cells: Data, lip: Double, tooth: Double) {
+        self.box = box
+        self.width = width
+        self.height = height
+        self.cells = cells
+        self.lip = lip
+        self.tooth = tooth
+        way = Self.current
+    }
 }
 
 public struct FaceParts: Codable, Equatable, Sendable {
@@ -62,24 +76,34 @@ extension Analyzer {
             out.closeSubpath()
             return out
         }
-        let outer = path(lips), inner = path(mouth), near = inner.copy(strokingWithWidth: unit * 0.1, lineCap: .round, lineJoin: .round, miterLimit: 1)
-        let sum = skin[0] + skin[1] + skin[2]
-        var red = [Double](repeating: 1, count: cols * rows), light = red, place = [UInt8](repeating: 0, count: cols * rows), lipReds: [Double] = []
+        // The inner outline only covers the middle of the mouth. The opening goes on to both corners of the lips.
+        let spots = { (p: [CGPoint]) in p.map { CGPoint(x: ($0.x - area.minX) / area.width * Double(cols), y: (area.maxY - $0.y) / area.height * Double(rows)) } }
+        let rim = spots(lips), middle = spots(mouth)
+        guard let (left, right) = corners(rim), polygonArea(middle) > unit * unit * 0.02 else { return .none }
+        let opening = hull(middle + [left, right]), outer = path(lips), axis = CGVector(dx: (right.x - left.x) / unit, dy: (right.y - left.y) / unit)
+        let sum = skin[0] + skin[1] + skin[2], total = cols * rows
+        // Green against red tells teeth from lips and gums, also when the teeth are yellow or in the shade.
+        var tone = [Double](repeating: 0, count: total), light = tone, place = [UInt8](repeating: 0, count: total)
         for y in 0..<rows { for x in 0..<cols {
-            let i = y * cols + x, v = px[i], s = v.x + v.y + v.z, p = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
-            red[i] = Double(v.x / max(s, 1e-4))
-            light[i] = Double(s / sum)
+            let i = y * cols + x, v = px[i], p = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
+            tone[i] = Double(min(max(v.y, 0) / max(v.x, 1e-4), 1.2))
+            light[i] = Double((v.x + v.y + v.z) / sum)
             guard outer.contains(p) else { continue }
-            let deep = inner.contains(p)
-            place[i] = deep ? 3 : near.contains(p) ? 2 : 1
-            if place[i] == 1 && light[i] > 0.12 { lipReds.append(red[i]) }
+            // The outline may be off by a little in the middle, and hardly at the corners.
+            // The edge of the lips itself is never a tooth.
+            if edge(p, rim) < unit * 0.02 { place[i] = 1; continue }
+            let along = ((p.x - left.x) * axis.dx + (p.y - left.y) * axis.dy) / unit * 2 - 1, far = distance(p, opening)
+            place[i] = far == 0 ? 3 : far < unit * (0.015 + 0.075 * max(1 - along * along, 0)) ? 2 : 1
         } }
-        guard lipReds.count > 12 else { return .none }
-        lipReds.sort()
-        let lip = lipReds[lipReds.count / 2], spread = lipReds[lipReds.count * 3 / 4] - lipReds[lipReds.count / 4], gap = max(0.03, spread * 1.2)
-        var kept = [Bool](repeating: false, count: cols * rows), seen = kept, reds: [Double] = []
-        func good(_ i: Int) -> Bool { place[i] > 1 && light[i] > 0.05 && red[i] < lip - gap }
-        for start in 0..<(cols * rows) where good(start) && !seen[start] {
+        guard let (lip, tooth, middleTone) = split((0..<total).filter { place[$0] > 0 && light[$0] > 0.1 }.map { tone[$0] }) else { return .none }
+        let bright = (0..<total).filter { place[$0] == 3 && light[$0] > 0.1 && tone[$0] > middleTone }.map { light[$0] }.sorted()
+        guard !bright.isEmpty else { return .none }
+        // Skin gets into the outline at the corners. In the same light, teeth are clearly less red than it.
+        let own = Double(skin[1] / max(skin[0], 1e-4)), shaded = tooth < own * 1.03
+        let dark = max(bright[bright.count / 2] * 0.12, 0.04), least = shaded ? middleTone : max(middleTone - (tooth - lip) * 0.05, own + (tooth - own) * 0.25)
+        var kept = [Bool](repeating: false, count: total), seen = kept
+        func good(_ i: Int) -> Bool { place[i] > 1 && light[i] > dark && tone[i] > least }
+        for start in 0..<total where good(start) && !seen[start] {
             var stack = [start], group = [start], deep = 0
             seen[start] = true
             while let i = stack.popLast() {
@@ -90,13 +114,82 @@ extension Analyzer {
                     if good(q) && !seen[q] { seen[q] = true; stack.append(q); group.append(q) }
                 }
             }
-            if Double(group.count) > unit * unit * 0.0015 && Double(deep) >= max(Double(group.count) * 0.15, 2) { group.forEach { kept[$0] = true; reds.append(red[$0]) } }
+            if Double(group.count) > unit * unit * 0.0006 && Double(deep) >= max(Double(group.count) * 0.3, 2) { group.forEach { kept[$0] = true } }
         }
-        guard !reds.isEmpty else { return .none }
-        reds.sort()
+        guard kept.contains(true) else { return .none }
         let round = { (v: Double) in (v * 1e5).rounded() / 1e5 }
         return TeethMark(box: CGRect(x: round(area.minX / e.width), y: round(area.minY / e.height), width: round(area.width / e.width), height: round(area.height / e.height)),
-                         width: cols, height: rows, cells: Data(kept.map { $0 ? 1 : 0 }), lip: round(lip), tooth: round(reds[reds.count / 2]))
+                         width: cols, height: rows, cells: Data(kept.map { $0 ? 1 : 0 }), lip: round(lip), tooth: round(tooth))
+    }
+
+    /// The two points of an outline that are farthest apart, from left to right.
+    private static func corners(_ p: [CGPoint]) -> (CGPoint, CGPoint)? {
+        var best = 0.0, out: (CGPoint, CGPoint)?
+        for (i, a) in p.enumerated() { for b in p[(i + 1)...] where hypot(a.x - b.x, a.y - b.y) > best {
+            best = hypot(a.x - b.x, a.y - b.y)
+            out = a.x < b.x ? (a, b) : (b, a)
+        } }
+        return out
+    }
+
+    private static func polygonArea(_ p: [CGPoint]) -> Double {
+        abs(p.indices.reduce(0) { s, i in let a = p[i], b = p[(i + 1) % p.count]; return s + a.x * b.y - b.x * a.y }) / 2
+    }
+
+    private static func hull(_ points: [CGPoint]) -> [CGPoint] {
+        let p = points.sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+        func half(_ p: [CGPoint]) -> [CGPoint] {
+            var out: [CGPoint] = []
+            for c in p {
+                while out.count > 1 {
+                    let a = out[out.count - 2], b = out[out.count - 1]
+                    if (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0 { break }
+                    out.removeLast()
+                }
+                out.append(c)
+            }
+            return Array(out.dropLast())
+        }
+        return half(p) + half(p.reversed())
+    }
+
+    private static func edge(_ p: CGPoint, _ outline: [CGPoint]) -> Double {
+        outline.indices.reduce(Double.infinity) { min($0, distance(p, outline[$1], outline[($1 + 1) % outline.count])) }
+    }
+
+    private static func distance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> Double {
+        let d = CGVector(dx: b.x - a.x, dy: b.y - a.y), q = CGVector(dx: p.x - a.x, dy: p.y - a.y)
+        let t = min(max((q.dx * d.dx + q.dy * d.dy) / max(d.dx * d.dx + d.dy * d.dy, 1e-9), 0), 1)
+        return hypot(q.dx - d.dx * t, q.dy - d.dy * t)
+    }
+
+    /// Zero inside of a hull.
+    private static func distance(_ p: CGPoint, _ hull: [CGPoint]) -> Double {
+        var inside = true, near = Double.infinity
+        for (i, a) in hull.enumerated() {
+            let b = hull[(i + 1) % hull.count]
+            if (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) < 0 { inside = false }
+            near = min(near, distance(p, a, b))
+        }
+        return inside ? 0 : near
+    }
+
+    /// The two tones the mouth is made of and the value between them. Nil when there is only one.
+    private static func split(_ v: [Double]) -> (low: Double, high: Double, between: Double)? {
+        let bins = 120
+        var count = [Double](repeating: 0, count: bins)
+        for x in v { count[min(Int(x * 100), bins - 1)] += 1 }
+        let n = Double(v.count), all = count.enumerated().reduce(0) { $0 + Double($1.offset) * $1.element }
+        var below = 0.0, part = 0.0, best = 0.0, out: (Double, Double, Double)?
+        for i in 0..<bins - 1 {
+            below += count[i]
+            part += Double(i) * count[i]
+            guard below > n * 0.03, n - below > n * 0.01 else { continue }
+            let a = part / below, b = (all - part) / (n - below), score = below * (n - below) * (b - a) * (b - a)
+            if score > best { (best, out) = (score, ((a + 0.5) / 100, (b + 0.5) / 100, (Double(i) + 1) / 100)) }
+        }
+        guard let out, out.1 - out.0 > 0.1, out.1 > out.0 * 1.25 else { return nil }
+        return out
     }
 
     private static func opening(_ eye: [CGPoint], _ c: CGPoint, _ iris: CGFloat, _ up: CGVector, _ base: CIImage, _ skin: [Float], _ context: CIContext) -> [CGPoint] {
@@ -150,14 +243,14 @@ final class FaceDetailer {
     using namespace metal;
     static float redder(float3 c, float3 skin) { return skin.r / (skin.r + skin.g + skin.b) - c.r / max(c.r + c.g + c.b, 0.0001f); }
     static float brightness(float3 c, float3 skin) { return (c.r + c.g + c.b) / (skin.r + skin.g + skin.b); }
-    [[stitchable]] float4 partFace(coreimage::sample_t image, coreimage::sample_t mask, coreimage::sample_t before, float3 skin, float2 reds, float eyes, float teeth) {
+    [[stitchable]] float4 partFace(coreimage::sample_t image, coreimage::sample_t mask, coreimage::sample_t before, float3 skin, float2 tones, float eyes, float teeth) {
         float lit = brightness(before.rgb, skin), less = redder(before.rgb, skin);
         float gray = dot(image.rgb, float3(0.3f, 0.59f, 0.11f));
         float room = 1.0f - smoothstep(0.4f, 0.95f, gray);
         float white = mask.r * smoothstep(0.02f, 0.06f, less) * smoothstep(0.1f, 0.26f, lit);
         float iris = eyes * mask.g * smoothstep(0.012f, 0.06f, lit) * (1.0f - smoothstep(0.3f, 0.5f, lit)) * (1.0f - white);
-        float share = before.r / max(before.r + before.g + before.b, 0.0001f);
-        float tooth = teeth * mask.b * smoothstep(0.4f, 0.85f, (reds.x - share) / max(reds.x - reds.y, 0.01f)) * smoothstep(0.04f, 0.12f, lit);
+        float share = before.g / max(before.r, 0.0001f);
+        float tooth = teeth * mask.b * smoothstep(0.2f, 0.55f, (share - tones.x) / max(tones.y - tones.x, 0.05f)) * smoothstep(0.02f, 0.08f, lit);
         white *= eyes;
         float3 c = mix(image.rgb, float3(gray), clamp(0.5f * white + 0.7f * tooth, 0.0f, 1.0f));
         return float4(c * (1.0f + (0.5f * white + 0.5f * tooth + 0.75f * iris) * room), image.a);

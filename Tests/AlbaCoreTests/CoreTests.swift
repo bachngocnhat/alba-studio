@@ -988,8 +988,9 @@ final class CoreTests: XCTestCase {
                 px[k * 4] = c.0; px[k * 4 + 1] = c.1; px[k * 4 + 2] = c.2
             } }
             let image = CIImage(bitmapData: px.withUnsafeBytes { Data($0) }, bytesPerRow: w * 16, size: CGSize(width: w, height: h), format: .RGBAf, colorSpace: ImageLoader.linearSpace)
-            for shift in [0.0, 6] {
-                let outer = oval(180, 80), inner = oval(140, 46).map { CGPoint(x: $0.x + shift, y: $0.y + shift) }
+            // Vision's inner outline stops well before the corners, which is the last case.
+            for (shift, reach) in [(0.0, 1.0), (6, 1), (0, 0.4)] {
+                let outer = oval(180, 80), inner = oval(140, 46).map { CGPoint(x: 300 + ($0.x - 300) * reach + shift, y: $0.y + shift) }
                 func unit(_ p: [CGPoint]) -> [CGPoint] { p.map { CGPoint(x: $0.x / Double(w), y: $0.y / Double(h)) } }
                 var f = FaceMark(outline: unit(oval(280, 190)), holes: [], height: 0.6, skin: [0.45, 0.3, 0.22])
                 f.parts = FaceParts(lips: unit(outer), mouth: unit(inner))
@@ -1005,10 +1006,16 @@ final class CoreTests: XCTestCase {
                 }
                 let (before, row) = try data(0), after = try data(90).0
                 func moved(_ k: Int) -> Int { (0..<3).map { abs(Int(after[k / w * row + k % w * 4 + $0]) - Int(before[k / w * row + k % w * 4 + $0])) }.max()! }
-                XCTAssertEqual(lips.filter { moved($0) > 2 }.count, 0, "\(name) lips, shift \(shift)")
-                XCTAssertGreaterThan(Double(teeth.filter { moved($0) > 3 }.count) / Double(teeth.count), 0.9, "\(name) teeth, shift \(shift)")
+                XCTAssertEqual(lips.filter { moved($0) > 2 }.count, 0, "\(name) lips, shift \(shift), reach \(reach)")
+                XCTAssertGreaterThan(Double(teeth.filter { moved($0) > 3 }.count) / Double(teeth.count), 0.9, "\(name) teeth, shift \(shift), reach \(reach)")
             }
         }
+    }
+
+    func testOlderTeethMarksAreFoundAgain() throws {
+        let old = #"{"box":[[0,0],[0,0]],"width":0,"height":0,"cells":"","lip":0,"tooth":0}"#
+        XCTAssertTrue(try JSONDecoder().decode(TeethMark.self, from: Data(old.utf8)).outdated)
+        XCTAssertFalse(try JSONDecoder().decode(TeethMark.self, from: JSONEncoder().encode(TeethMark.none)).outdated)
     }
 
     func testSkinSmoothingOnlyChangesTheFace() throws {
