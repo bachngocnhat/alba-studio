@@ -17,7 +17,8 @@ extension AppModel {
         showOriginal = false
         compare = .off
         spotting = true
-        say(tr("Bấm vào mụn để xóa, bấm lại vòng tròn để bỏ. Phím [ và ] để đổi cỡ.", "Click a blemish to remove it, click its circle to undo. [ and ] change the size."))
+        say(Device.words(tr("Bấm vào mụn để xóa, bấm lại vòng tròn để bỏ. Phím [ và ] để đổi cỡ.", "Click a blemish to remove it, click its circle to undo. [ and ] change the size."),
+                         pad: tr("Chạm vào mụn để xóa, chạm lại vòng tròn để bỏ. Dùng hai ngón để phóng to.", "Tap a blemish to remove it, tap its circle to undo. Zoom in with two fingers.")))
     }
 
     func stopSpotting() { if spotting { spotting = false } }
@@ -72,8 +73,8 @@ struct SpotGroup: View {
                 Spacer()
                 ResetIcon(visible: !model.live.settings.spots.isEmpty && !model.usesDefaults, help: tr("Bỏ tất cả chỗ đã chấm", "Remove all spots")) { model.removeSpots() }
             }
-            .frame(height: 16)
-            Button { model.toggleSpotting() } label: { Label(tr("Chấm lên ảnh", "Click on Photo"), systemImage: "bandage") }
+            .frame(height: Device.height(16, pad: 24))
+            Button { model.toggleSpotting() } label: { Label(tr("Chấm lên ảnh", Device.words("Click on Photo", pad: "Tap on Photo")), systemImage: "bandage") }
                 .buttonStyle(AlbaButton(kind: .tile, on: model.spotting && model.canBalance))
                 .help(tr("Bấm vào mụn hoặc bụi để xóa, bấm lại để bỏ. Nhấn S để bật tắt, Esc để thôi.", "Click a blemish or dust to remove it, click again to undo. Press S to turn on or off, Esc to finish."))
                 .accessibilityAddTraits(model.spotting ? .isSelected : [])

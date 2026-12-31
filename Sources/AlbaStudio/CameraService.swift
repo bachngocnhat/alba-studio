@@ -43,13 +43,13 @@ enum CameraError: LocalizedError {
         switch self {
         case .disconnected: return tr("Máy ảnh đã ngắt kết nối", "The camera was disconnected")
         case .notReady: return tr("Máy ảnh chưa sẵn sàng", "The camera is not ready")
-        case .cannotShoot: return tr("Máy này không cho chụp từ máy tính, hãy bấm nút chụp trên máy ảnh", "This camera cannot be triggered from the computer. Use its shutter button.")
+        case .cannotShoot: return tr("Máy này không cho chụp từ app, hãy bấm nút chụp trên máy ảnh", "This camera cannot be triggered from the app. Use its shutter button.")
         }
     }
 }
 
 enum CameraState: Equatable {
-    case searching, connecting, ready, needsRemoteMode, failed(String)
+    case searching, connecting, ready, needsRemoteMode, notAllowed, failed(String)
 }
 
 @MainActor
@@ -80,11 +80,31 @@ final class CameraService: NSObject {
 
     func start() {
         browser.delegate = self
+        #if os(macOS)
         browser.browsedDeviceTypeMask = ICDeviceTypeMask(rawValue: ICDeviceTypeMask.camera.rawValue | ICDeviceLocationTypeMask.local.rawValue) ?? .camera
         browser.start()
+        #else
+        // The simulator has no cameras and lacks these calls.
+        guard browser.responds(to: #selector(ICDeviceBrowser.requestContentsAuthorization(completion:))) else { return }
+        // iPadOS asks once whether the app may read and control a connected camera.
+        browser.requestContentsAuthorization { [browser] _ in
+            browser.requestControlAuthorization { [browser] status in
+                DispatchQueue.main.async {
+                    browser.start()
+                    MainActor.assumeIsolated { if status == .denied { self.state = .notAllowed } }
+                }
+            }
+        }
+        #endif
     }
 
-    private func key(_ d: ICDevice) -> String { d.persistentIDString ?? d.serialNumberString ?? d.name ?? "camera" }
+    private func key(_ d: ICDevice) -> String {
+        #if os(macOS)
+        d.persistentIDString ?? d.serialNumberString ?? d.name ?? "camera"
+        #else
+        d.uuidString ?? d.name ?? "camera"
+        #endif
+    }
     private func fileKey(_ f: ICCameraFile) -> String { "\(f.name ?? "")|\(f.fileSize)" }
 
     func connect(_ device: ICCameraDevice) {
@@ -118,8 +138,14 @@ final class CameraService: NSObject {
         defer { shooting = false }
         do {
             if let remote { try await remote.shoot() }
-            else if device.capabilities.contains(ICDeviceCapability.cameraDeviceCanTakePicture.rawValue) { device.requestTakePicture() }
-            else { throw CameraError.cannotShoot }
+            else {
+                #if os(macOS)
+                guard device.capabilities.contains(ICDeviceCapability.cameraDeviceCanTakePicture.rawValue) else { throw CameraError.cannotShoot }
+                device.requestTakePicture()
+                #else
+                throw CameraError.cannotShoot
+                #endif
+            }
         } catch { report(error) }
     }
 

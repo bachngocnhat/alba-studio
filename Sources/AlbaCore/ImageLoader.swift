@@ -35,6 +35,20 @@ public enum ImageLoader {
     public static func isRAW(_ url: URL) -> Bool { rawExtensions.contains(url.pathExtension.lowercased()) }
     public static func isImage(_ url: URL) -> Bool { imageExtensions.contains(url.pathExtension.lowercased()) }
 
+    /// The photos among `urls` and inside the folders among them.
+    public static func images(in urls: [URL]) -> [URL] {
+        var files: [URL] = []
+        for u in urls {
+            var dir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir) else { continue }
+            if dir.boolValue {
+                let all = FileManager.default.enumerator(at: u, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                files += (all?.allObjects as? [URL] ?? []).filter(isImage).sorted { $0.path < $1.path }
+            } else if isImage(u) { files.append(u) }
+        }
+        return files
+    }
+
     public static func info(_ url: URL) -> PhotoInfo {
         var r = PhotoInfo()
         r.fileSize = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)

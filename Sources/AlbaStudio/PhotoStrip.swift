@@ -1,5 +1,4 @@
 import AlbaCore
-import AppKit
 import SwiftUI
 
 enum StripPlace: String, CaseIterable, Identifiable {
@@ -65,6 +64,7 @@ struct OutputStrip: View {
     }
 }
 
+#if os(macOS)
 final class OutputView: NSView {
     private let canvas: PhotoCanvas
     private let model: AppModel
@@ -104,3 +104,4 @@ final class OutputView: NSView {
         canvas.frame = NSRect(x: onLeft ? w : 0, y: 0, width: bounds.width - w, height: bounds.height)
     }
 }
+#endif

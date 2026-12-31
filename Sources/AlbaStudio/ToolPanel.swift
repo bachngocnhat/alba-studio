@@ -3,41 +3,78 @@ import AlbaCore
 
 struct ToolPanel: View {
     @Environment(AppModel.self) private var model
+    /// On a tall iPad screen the panel lies below the photo, with its buttons in a row.
+    var stacked = false
+    /// The width of the settings on the iPad. The Mac has its own.
+    static let width: CGFloat = Device.isPad ? 308 : 292
+
     var body: some View {
-        HStack(spacing: 0) {
-            if model.panelOnLeft { rail; Divider(); content } else { content; Divider(); rail }
+        let open = !(Device.isPad && model.panelHidden)
+        Group {
+            if stacked {
+                VStack(spacing: 0) { rail; if open { Divider(); content } }
+            } else {
+                HStack(spacing: 0) {
+                    if model.panelOnLeft { rail; if open { Divider(); content } } else { if open { content; Divider() }; rail }
+                }
+            }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(platform: .panel))
     }
 
-    private var rail: some View {
-        VStack(spacing: 4) {
-            ForEach(Tool.allCases) { t in
-                if [.light, .crop, .info].contains(t) { Divider().frame(width: 40).padding(.vertical, 2) }
-                Button { model.tool = t } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: t.icon).font(.system(size: 18)).frame(height: 22)
-                        Text(t.title).font(.system(size: 10))
-                    }
-                    .frame(width: 64, height: 52)
-                    .foregroundStyle(model.tool == t ? Brand.selected : Color.primary.opacity(0.75))
-                    .modifier(SoftFill(on: model.tool == t, radius: 8))
+    @ViewBuilder private var rail: some View {
+        if stacked {
+            HStack(spacing: 4) { ForEach(Tool.allCases) { button($0).frame(maxWidth: .infinity) } }.padding(6)
+        } else {
+            VStack(spacing: 4) {
+                ForEach(Tool.allCases) { t in
+                    if [.light, .crop, .info].contains(t) { Divider().frame(width: 40).padding(.vertical, 2) }
+                    button(t)
                 }
-                .buttonStyle(.plain)
-                .help("\(t.title) (\(t.key))")
-                .accessibilityAddTraits(model.tool == t ? .isSelected : [])
+                Spacer()
             }
-            Spacer()
+            .padding(6)
         }
-        .padding(6)
+    }
+
+    private func button(_ t: Tool) -> some View {
+        let on = model.tool == t
+        return Button { choose(t) } label: {
+            VStack(spacing: 4) {
+                Image(systemName: t.icon).font(.system(size: 18)).frame(height: 22)
+                Text(t.title).font(.system(size: 10)).lineLimit(1)
+            }
+            .frame(minWidth: stacked ? 40 : 64, maxWidth: stacked ? .infinity : 64)
+            .frame(height: 52)
+            .foregroundStyle(on ? Brand.selected : Color.primary.opacity(0.75))
+            .modifier(SoftFill(on: on, radius: 8))
+        }
+        .buttonStyle(.plain)
+        .help("\(t.title) (\(t.key))")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func choose(_ t: Tool) {
+        // On the iPad a second tap folds the panel away and leaves more room for the photo.
+        if Device.isPad { model.panelHidden = model.tool == t && !model.panelHidden }
+        model.tool = t
     }
 
     private var content: some View {
         VStack(spacing: 0) {
-            if model.tool != .camera {
-                LiveHistogram().frame(height: 84).padding(12)
+            if stacked && model.tool != .camera {
+                HStack(spacing: 12) {
+                    LiveHistogram().frame(width: 200, height: 48)
+                    if ![.camera, .info].contains(model.tool) { TargetBar() } else { Spacer() }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                Divider()
+            } else {
+                if model.tool != .camera {
+                    LiveHistogram().frame(height: 84).padding(12)
+                }
+                if ![.camera, .info].contains(model.tool) { TargetBar().padding(.horizontal, 12).padding(.top, 0).padding(.bottom, 10); Divider() }
             }
-            if ![.camera, .info].contains(model.tool) { TargetBar().padding(.horizontal, 12).padding(.top, 0).padding(.bottom, 10); Divider() }
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -52,7 +89,8 @@ struct ToolPanel: View {
                     }
                 }
                 .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: stacked ? 620 : .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             .onChange(of: model.presetSteps) { _, _ in
                 let id = model.presetRow
@@ -62,7 +100,15 @@ struct ToolPanel: View {
             if ![.camera, .info].contains(model.tool) { Divider(); EditActions().padding(10) }
         }
         .buttonStyle(AlbaButton())
-        .frame(width: 292)
+        .frame(width: stacked ? nil : Self.width)
+    }
+}
+
+/// Shows where a photo's file is: in Finder, or in the Files app.
+struct RevealButton: View {
+    let url: URL
+    var body: some View {
+        Button(Device.words(tr("Hiện trong Finder", "Show in Finder"), pad: tr("Mở trong Tệp", "Open in Files")), systemImage: "folder") { FileViewer.reveal(url) }
     }
 }
 
@@ -89,10 +135,20 @@ struct EditActions: View {
                 Button(tr("Dùng cho ảnh chụp mới", "Use for New Photos")) { model.useForNew() }.disabled(model.photo == nil)
                 Button(tr("Đặt lại chỉnh sửa", "Reset Edits")) { model.resetEdits() }
             } label: { Image(systemName: "ellipsis.circle") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .modifier(PlainMenu())
             .help(tr("Thao tác khác", "More actions"))
         }
         .controlSize(.small)
+    }
+}
+
+private struct PlainMenu: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        #else
+        content.font(.title3).tint(.primary).frame(minWidth: 40, minHeight: 32)
+        #endif
     }
 }
 
@@ -115,7 +171,7 @@ struct HistogramView: View {
                 ctx.fill(p, with: .color(color.opacity(0.42)))
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(platform: .well))
         .overlay(alignment: .top) {
             HStack {
                 if histogram.clippedShadows > 0.005 { mark(histogram.clippedShadows, tr("thiếu", "dark"), .blue) }
@@ -312,7 +368,12 @@ struct PresetPanel: View {
     var body: some View {
         Menu {
             Button(tr("Lưu từ ảnh đang xem…", "Save from This Photo…"), systemImage: "photo") { name = ""; naming = true }.disabled(model.photo == nil)
+            #if os(iOS)
+            Button(tr("Tạo từ ảnh mẫu trong thư viện Ảnh…", "Create from Samples in Photos…"), systemImage: "eyedropper.halffull") { model.pickSamples = true }.disabled(model.learning)
+            Button(tr("Tạo từ ảnh mẫu trong Tệp…", "Create from Samples in Files…"), systemImage: "folder") { model.learnPreset() }.disabled(model.learning)
+            #else
             Button(tr("Tạo từ ảnh mẫu…", "Create from Sample Photos…"), systemImage: "eyedropper.halffull") { model.learnPreset() }.disabled(model.learning)
+            #endif
             Button(tr("Nhập file .xmp, .dng, .cube…", "Import .xmp, .dng or .cube…"), systemImage: "square.and.arrow.down") { model.importPresets() }
         } label: {
             Label(model.learning ? tr("Đang đọc màu…", "Reading colors…") : tr("Thêm preset", "Add Preset"), systemImage: "plus")
@@ -375,10 +436,10 @@ struct PresetPanel: View {
         let help = on ? tr("Bỏ khỏi yêu thích", "Remove from Favorites") : tr("Thêm vào yêu thích", "Add to Favorites")
         return Button { model.toggleFavorite(p.id) } label: {
             Image(systemName: on ? "star.fill" : "star").foregroundStyle(on ? Brand.selected : Color.secondary)
-                .frame(width: 24, height: 24).contentShape(Rectangle())
+                .frame(width: Device.height(24, pad: 34), height: Device.height(24, pad: 40)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(on || hovered == p.id ? 1 : 0)
+        .opacity(on || hovered == p.id ? 1 : Device.isPad ? 0.35 : 0)
         .padding(.trailing, 6)
         .help(help)
         .accessibilityLabel(help)
@@ -400,7 +461,7 @@ struct PresetPanel: View {
                 if let p, !p.ignored.isEmpty { Image(systemName: "info.circle").foregroundStyle(.secondary).help(tr("Không hỗ trợ: ", "Not supported: ") + p.ignoredTitles.joined(separator: ", ")) }
                 if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
             }
-            .padding(.leading, 4).padding(.trailing, p == nil ? 8 : 32).padding(.vertical, 4)
+            .padding(.leading, 4).padding(.trailing, p == nil ? 8 : Device.height(32, pad: 42)).padding(.vertical, 4)
             .modifier(SoftFill(on: on))
         }
         .buttonStyle(.plain)
@@ -578,7 +639,7 @@ struct FramePanel: View {
                 let on = s.frame.templateID == f.id
                 Button { model.edit("frame") { $0.frame.templateID = f.id } } label: {
                     HStack {
-                        if let i = NSImage(contentsOf: model.frameStore.url(f)) { Image(nsImage: i).resizable().aspectRatio(contentMode: .fit).frame(width: 44, height: 44) }
+                        if let i = Image(file: model.frameStore.url(f)) { i.resizable().aspectRatio(contentMode: .fit).frame(width: 44, height: 44) }
                         Text(f.name).lineLimit(1)
                         Spacer()
                         if on { Image(systemName: "checkmark").foregroundStyle(Brand.selected) }
@@ -632,8 +693,8 @@ struct FramePanel: View {
 
     private var color: Binding<Color> {
         Binding(get: { Color(cgColor: CGColor(srgbRed: part(0), green: part(1), blue: part(2), alpha: 1)) }, set: { c in
-            guard let n = NSColor(c).usingColorSpace(.sRGB) else { return }
-            let hex = String(format: "%02X%02X%02X", Int((n.redComponent * 255).rounded()), Int((n.greenComponent * 255).rounded()), Int((n.blueComponent * 255).rounded()))
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let n = PlatformColor(c).cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components, n.count >= 3 else { return }
+            let hex = n.prefix(3).map { String(format: "%02X", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
             model.edit("frameColor") { $0.frame.colorHex = hex }
         })
     }
@@ -679,7 +740,7 @@ struct InfoPanel: View {
                 InfoRow(title: tr("Tiêu cự", "Focal length"), value: i.focalLength.map { String(format: "%g mm", $0) })
                 if i.camera == nil && i.iso == nil { Text(tr("Ảnh này không kèm thông số chụp.", "This photo has no shooting data.")).font(.callout).foregroundStyle(.secondary) }
             }
-            Button(tr("Hiện trong Finder", "Show in Finder"), systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([p.url]) }
+            RevealButton(url: p.url)
         } else { Text(tr("Chọn một ảnh để xem thông tin.", "Select a photo to see its details.")).foregroundStyle(.secondary) }
     }
 }
@@ -714,8 +775,10 @@ struct CameraPanel: View {
                 .menuStyle(.button).buttonStyle(AlbaButton())
             }
         }
+        #if os(macOS)
         // Otherwise macOS puts the cursor in the file name, and shortcut keys would type into it.
         .onAppear { DispatchQueue.main.async { NSApp.windows.first { $0.canBecomeMain }?.makeFirstResponder(nil) } }
+        #endif
         if cam.current != nil {
             Fold(title: tr("Thông tin máy", "Camera details"), key: "camera") {
                 InfoRow(title: tr("Pin", "Battery"), value: s.battery.map { "\($0)%" })
@@ -740,12 +803,12 @@ struct CameraPanel: View {
         }
         Fold(title: tr("Nhận ảnh từ thư mục", "Watch a folder"), key: "watch") {
             folder(model.watching?.path, on: tr("Đang theo dõi", "Watching"), off: tr("Ảnh mới trong thư mục sẽ tự vào phiên.", "New photos in the folder join the session automatically."), icon: "folder.badge.gearshape") {
-                if let u = model.chooseFolder(tr("Theo dõi", "Watch")) { model.watch(u) }
+                model.chooseFolder(tr("Theo dõi", "Watch")) { model.watch($0) }
             } clear: { model.watch(nil) }
         }
         Fold(title: tr("Sao lưu", "Backup"), key: "backup") {
             folder(model.session.backupFolder, on: tr("Đang chép sang", "Copying to"), off: tr("Chép thêm một bản ảnh gốc sang ổ khác.", "Keep an extra copy of the originals on another drive."), icon: "externaldrive") {
-                if let u = model.chooseFolder(tr("Sao lưu vào đây", "Back Up Here")) { model.setBackup(u) }
+                model.chooseFolder(tr("Sao lưu vào đây", "Back Up Here")) { model.setBackup($0) }
             } clear: { model.setBackup(nil) }
             if model.session.photos.contains(where: { $0.backup == .failed }) {
                 Button(tr("Thử sao lưu lại", "Retry Backup"), systemImage: "arrow.clockwise") { model.retryBackup() }.controlSize(.small)
@@ -759,6 +822,7 @@ struct CameraPanel: View {
         case .connecting: tr("Đang kết nối…", "Connecting…")
         case .ready: tr("Đã kết nối", "Connected")
         case .needsRemoteMode: tr("Cần bật PC Remote", "Turn on PC Remote")
+        case .notAllowed: tr("App chưa được phép dùng máy ảnh. Hãy bật trong Cài đặt của iPad.", "The app may not use the camera. Allow it in the iPad's Settings.")
         case let .failed(m): m
         }
     }

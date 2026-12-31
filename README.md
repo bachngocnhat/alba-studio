@@ -1,6 +1,6 @@
 # Alba Studio
 
-A native Mac app for tethered shooting. Photos appear as you shoot, get an automatic correction and your preset, and can be shown full screen on a second display.
+A native app for tethered shooting on the Mac and the iPad. Photos appear as you shoot, get an automatic correction and your preset, and can be shown full screen on a second display.
 
 ## Features
 
@@ -17,7 +17,7 @@ A native Mac app for tethered shooting. Photos appear as you shoot, get an autom
 
 ## Requirements
 
-- macOS 14 or later
+- macOS 14 or later, or iPadOS 17 or later
 - Xcode, to build from source
 
 ## Build and run
@@ -31,6 +31,36 @@ open "build/Alba Studio.app"
 ```
 
 Run the tests with `swift test`.
+
+## iPad version
+
+The iPad version has the same tools and the same layout as the Mac version, in landscape only.
+
+1. Open `iPad/AlbaStudio.xcodeproj` in Xcode.
+2. Choose your own team under Signing & Capabilities of the `AlbaStudioPad` target, and change the bundle identifier if Xcode asks for it.
+3. Connect the iPad, choose it as the destination and press Run.
+
+| Gesture | Action |
+|---|---|
+| Pinch, or double tap | Zoom |
+| Drag with one finger while zoomed in, or with two fingers | Move the photo |
+| Swipe left or right | Next / previous photo in the list |
+| Hold the eye button | Show the original |
+| Double tap the name of a slider | Set it back |
+| Select, then tap photos | Choose several photos |
+
+The brush works with a finger or Apple Pencil. The shortcuts below also work with a keyboard.
+
+- Photos come from the photo library, the Files app, a memory card or a camera. They are copied into the session, so the originals stay where they are.
+- Sessions and exports are in the Files app under On My iPad → Alba Studio. Exports can also go to the photo library or be shared. The app opens the last session again.
+- When you leave the app, an export waits and goes on when you come back.
+- Tethering, an external display and Apple Pencil have not been tried on a real iPad yet.
+
+The interface tests need a folder of photos with the names used in `iPad/UITests/PadTests.swift`:
+
+```bash
+TEST_RUNNER_ALBA_SAMPLES=<folder> xcodebuild test -project iPad/AlbaStudio.xcodeproj -scheme "Alba Studio iPad" -configuration Debug -destination "platform=iOS Simulator,name=iPad Pro 11-inch (M5)"
+```
 
 ## Connecting a Sony ZV-E10
 
@@ -85,7 +115,8 @@ Use `{session}`, `{date}`, `{time}`, `{number}` and `{original}`. The Vietnamese
 ## Source layout
 
 - `Sources/AlbaCore`: image processing, presets, frames, Sony protocol and export.
-- `Sources/AlbaStudio`: interface, USB connection and external display.
+- `Sources/AlbaStudio`: interface, USB connection and external display, shared by both versions. `iPad` inside it has what only the iPad needs.
+- `iPad`: Xcode project, icon and interface tests of the iPad version.
 
 ## About the film looks
 

@@ -147,6 +147,24 @@ final class CoreTests: XCTestCase {
         for n in 0..<60 { _ = SonyProperties.parse(FakeSony().properties().prefix(n)); _ = PTPDeviceInfo(Data(repeating: 0xFF, count: n)) }
     }
 
+    func testPresetSpellings() throws {
+        let head = "<?xpacket begin='' id='x'?><x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+        let name = "<crs:Name><rdf:Alt><rdf:li xml:lang='x-default'>Tr\u{1EDD}i &amp; m\u{01B0}a</rdf:li></rdf:Alt></crs:Name>"
+        let curve = "<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>126, 122</rdf:li><rdf:li>255, 240</rdf:li></rdf:Seq></crs:ToneCurvePV2012>"
+        let tail = "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end='w'?>"
+        let crs = "xmlns:crs='http://ns.adobe.com/camera-raw-settings/1.0/'"
+        // Camera Raw writes the settings as attributes, some other programs as elements.
+        for body in ["<rdf:Description \(crs) crs:Exposure2012='+0.10' crs:Contrast2012='-37'>\(name)\(curve)",
+                     "<rdf:Description \(crs)><crs:Exposure2012>+0.10</crs:Exposure2012><crs:Contrast2012>-37</crs:Contrast2012>\(name)\(curve)"] {
+            let p = try XMPPreset.parse(Data((head + body + tail).utf8), fallbackName: "x")
+            XCTAssertEqual(p.name, "Tr\u{1EDD}i & m\u{01B0}a")
+            XCTAssertEqual(p.adjustments.exposure, 0.10)
+            XCTAssertEqual(p.adjustments.contrast, -37)
+            XCTAssertEqual(p.adjustments.curve, [CurvePoint(0, 0), CurvePoint(126, 122), CurvePoint(255, 240)])
+        }
+        XCTAssertThrowsError(try XMPPreset.parse(Data("<a><b></a>".utf8), fallbackName: "x"))
+    }
+
     func testRealPreset() throws {
         guard let path = ProcessInfo.processInfo.environment["ALBA_PRESET"] else { throw XCTSkip("no preset") }
         for ext in ["CleanBlueFujifilm.xmp", "Clean Blue Fujifilm.dng"] {

@@ -33,7 +33,7 @@ extension AppModel {
                 .map { WhiteBalance.neutral($0, isRAW: raw) }
         } done: { [weak self] result in
             guard let self, focus == p.id, picking else { return }
-            guard let found = result ?? nil else { return say(tr("Hãy bấm vào bên trong ảnh.", "Click inside the photo.")) }
+            guard let found = result ?? nil else { return say(tr("Hãy bấm vào bên trong ảnh.", Device.words("Click inside the photo.", pad: "Tap inside the photo."))) }
             if case .success = found { stopPicking() }
             balance(found, automatic: false)
         }
@@ -55,8 +55,8 @@ extension AppModel {
         case let .success(w):
             edit("balance\(Date())") { $0.apply(w, automatic: automatic) }
             if w.limited { say(tr("Ảnh ám màu quá mạnh, app đã sửa tới mức tối đa.", "The color cast is very strong. It was corrected as far as possible.")) }
-        case .failure(.tooBright): say(tr("Chỗ này sáng quá nên mất màu. Hãy bấm vào vùng trắng hoặc xám tối hơn.", "That spot is too bright to read. Click a darker white or gray area."))
-        case .failure(.tooDark): say(tr("Chỗ này tối quá. Hãy bấm vào vùng trắng hoặc xám sáng hơn.", "That spot is too dark. Click a brighter white or gray area."))
+        case .failure(.tooBright): say(tr("Chỗ này sáng quá nên mất màu. Hãy bấm vào vùng trắng hoặc xám tối hơn.", "That spot is too bright to read. Choose a darker white or gray area."))
+        case .failure(.tooDark): say(tr("Chỗ này tối quá. Hãy bấm vào vùng trắng hoặc xám sáng hơn.", "That spot is too dark. Choose a brighter white or gray area."))
         case .failure(.unsure): say(tr("App không chắc đâu là màu trắng trong ảnh này. Hãy dùng ống hút.", "No clear white was found in this photo. Use the eyedropper instead."))
         }
     }
@@ -89,7 +89,7 @@ struct ResetIcon: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.counterclockwise").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .frame(width: 20, height: 20)
+                .frame(width: Device.height(20, pad: 28), height: Device.height(20, pad: 26))
                 .modifier(SoftFill(on: false, radius: 5))
         }
         .buttonStyle(.plain)

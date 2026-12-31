@@ -18,6 +18,7 @@ struct QuitQuestion: Equatable {
     var urgent: Bool
 }
 
+#if os(macOS)
 enum QuitGuard {
     @MainActor static func mayQuit(_ model: AppModel) -> Bool {
         guard let q = model.quitQuestion(), q.urgent || !systemIsClosing else { return true }
@@ -63,3 +64,4 @@ struct CloseButtonGuard: NSViewRepresentable {
         override func forwardingTarget(for s: Selector!) -> Any? { next?.responds(to: s) == true ? next : super.forwardingTarget(for: s) }
     }
 }
+#endif

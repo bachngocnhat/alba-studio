@@ -1,0 +1,3 @@
+NSPhotoLibraryUsageDescription = "Để chọn ảnh từ thư viện và chỉnh trong Alba Studio.";
+NSPhotoLibraryAddUsageDescription = "Để lưu ảnh đã chỉnh vào thư viện Ảnh.";
+NSCameraUsageDescription = "Để nhận ảnh từ máy ảnh cắm qua USB.";

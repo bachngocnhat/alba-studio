@@ -1,9 +1,9 @@
-import AppKit
 import SwiftUI
 
 enum Brand {
-    static let primary = Color(nsColor: color(0xFF6B3D))
-    static let text = adaptive(light: 0xC43E12, dark: 0xFF6B3D)
+    /// Sea blue, as the water in the logo. Lighter in dark mode, so a frame around a dark photo stays visible.
+    static let primary = adaptive(light: 0x1E8A93, dark: 0x35B4BE)
+    static let text = adaptive(light: 0x14717A, dark: 0x4CC3CC)
     static let selected = adaptive(light: 0x2E2E33, dark: 0xECECF0)
     static let onSelected = adaptive(light: 0xFFFFFF, dark: 0x1E1E22)
 
@@ -12,41 +12,47 @@ enum Brand {
     static let switchOn = dynamic(light: 0x55555C, dark: 0x94949D)
     static let segment = dynamic(light: 0x55555C, dark: 0x7A7A83)
 
-    private static func adaptive(light: UInt32, dark: UInt32) -> Color { Color(nsColor: dynamic(light: light, dark: dark)) }
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color { Color(platform: dynamic(light: light, dark: dark)) }
 
-    private static func dynamic(light: UInt32, dark: UInt32) -> NSColor {
+    private static func dynamic(light: UInt32, dark: UInt32) -> PlatformColor {
+        #if os(macOS)
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? color(dark) : color(light) }
+        #else
+        UIColor { $0.userInterfaceStyle == .dark ? color(dark) : color(light) }
+        #endif
     }
 
-    fileprivate static func color(_ h: UInt32) -> NSColor {
-        NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1)
+    fileprivate static func color(_ h: UInt32) -> PlatformColor {
+        PlatformColor(red: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1)
     }
 }
 
 struct ControlTint: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        content.tint(Color(nsColor: Brand.color(scheme == .dark ? 0xE6E6EC : 0xB4B4BC)))
+        // The Mac only fills controls with the tint. The iPad also writes with it, so it must be readable there.
+        content.tint(Device.isPad ? Brand.selected : Color(platform: Brand.color(scheme == .dark ? 0xE6E6EC : 0xB4B4BC)))
     }
 }
 
 struct BrandMark: View {
     var size: CGFloat
+
+    private static let art: [(Color, Path)] = BrandArt.shapes.map { shape in
+        let n = shape.points.split(separator: " ").compactMap { Double($0) }
+        var p = Path()
+        p.addLines(stride(from: 0, to: n.count - 1, by: 2).map { CGPoint(x: n[$0], y: n[$0 + 1]) })
+        p.closeSubpath()
+        return (Color(platform: Brand.color(shape.color)), p)
+    }
+
     var body: some View {
         Canvas { c, area in
-            let k = area.width / 824
-            func y(_ v: CGFloat) -> CGFloat { (924 - v) * k }
-            func x(_ v: CGFloat) -> CGFloat { (v - 100) * k }
-            let all = CGRect(origin: .zero, size: area)
-            c.clip(to: Path(roundedRect: all, cornerRadius: 186 * k))
-            c.fill(Path(all), with: .linearGradient(Gradient(colors: [Color(nsColor: Brand.color(0xFA5A2C)), Color(nsColor: Brand.color(0xFF8A57))]), startPoint: .zero, endPoint: CGPoint(x: 0, y: y(330))))
-            c.fill(Path(ellipseIn: CGRect(x: x(390), y: y(452), width: 244 * k, height: 244 * k)), with: .color(Color(nsColor: Brand.color(0xFFE08A))))
-            c.fill(Path(CGRect(x: 0, y: y(330), width: area.width, height: 230 * k)), with: .color(Color(nsColor: Brand.color(0x1C1A22))))
-            var a = Path()
-            a.move(to: CGPoint(x: x(272), y: y(272)))
-            a.addLine(to: CGPoint(x: x(512), y: y(748)))
-            a.addLine(to: CGPoint(x: x(752), y: y(272)))
-            c.stroke(a, with: .color(Color(nsColor: Brand.color(0xFFF8F1))), style: StrokeStyle(lineWidth: 100 * k, lineCap: .round, lineJoin: .round))
+            let k = area.width / 512
+            c.clip(to: Path(roundedRect: CGRect(origin: .zero, size: area), cornerRadius: 115 * k))
+            c.fill(Path(CGRect(origin: .zero, size: area)), with: .color(Color(platform: Brand.color(BrandArt.paper))))
+            c.scaleBy(x: k, y: k)
+            for (color, path) in Self.art { c.fill(path, with: .color(color)) }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)

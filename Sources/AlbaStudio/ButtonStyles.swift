@@ -24,7 +24,7 @@ struct AlbaButton: ButtonStyle {
                 .foregroundStyle(text)
                 .padding(.horizontal, style.kind == .tile ? 4 : size == .small ? 10 : 12)
                 .frame(maxWidth: style.kind == .tile ? .infinity : nil)
-                .frame(height: style.height ?? (size == .small ? 25 : size == .large ? 35 : 29))
+                .frame(height: Device.height(style.height ?? (size == .small ? 25 : size == .large ? 35 : 29)))
                 .background(fill, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).fill(shade))
                 .contentShape(RoundedRectangle(cornerRadius: 7))
@@ -37,7 +37,7 @@ struct AlbaButton: ButtonStyle {
         private var text: Color { style.kind == .main ? Brand.onSelected : style.on ? .white : .primary }
         private var fill: Color {
             if style.kind == .main { return Brand.selected }
-            if style.on { return Color(nsColor: Brand.segment) }
+            if style.on { return Color(platform: Brand.segment) }
             return .primary.opacity(active ? 0.15 : 0.08)
         }
         private var shade: Color {
@@ -57,5 +57,22 @@ struct SoftFill: ViewModifier {
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .animation(.easeOut(duration: 0.12), value: hover)
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether a button is in the iPad's top bar, where it shows only its icon.
+    @Entry var inBar = false
+}
+
+struct BarLabel: View {
+    let title: String, icon: String
+    @Environment(\.inBar) private var inBar
+    var body: some View {
+        if inBar {
+            Image(systemName: icon).font(.system(size: 15)).foregroundStyle(Color.primary)
+                .frame(width: 34, height: 32).contentShape(Rectangle())
+                .accessibilityLabel(title)
+        } else { Label(title, systemImage: icon) }
     }
 }

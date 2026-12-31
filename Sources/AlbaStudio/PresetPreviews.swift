@@ -52,6 +52,9 @@ final class PresetPreviews {
         }
     }
 
+    /// Forgets what was drawn, so the next update draws all of it again.
+    func restart() { (key, images) = (nil, [:]) }
+
     func update(_ model: AppModel) {
         guard model.tool == .preset, let p = model.photo else { return }
         suggest(model, p)

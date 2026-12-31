@@ -50,18 +50,13 @@ public enum XMPPreset {
 
     public static func parse(_ data: Data, fallbackName: String) throws -> Preset {
         let source = packet(in: data) ?? data
-        guard let doc = try? XMLDocument(data: source, options: [.nodeLoadExternalEntitiesNever]),
-              let nodes = try? doc.nodes(forXPath: "//*[local-name()='Description']") else { throw ParseError.noSettings }
+        guard let root = XMLTree.read(source) else { throw ParseError.noSettings }
         var values: [String: String] = [:]
-        var element: XMLElement?
-        for case let node as XMLElement in nodes {
+        var element: XMLTree.Node?
+        for node in (root.name == "Description" ? [root] : []) + root.all("Description") {
             var found: [String: String] = [:]
-            for a in node.attributes ?? [] where a.uri == crs || a.prefix == "crs" {
-                if let n = a.localName, let v = a.stringValue { found[n] = v }
-            }
-            for case let child as XMLElement in node.children ?? [] where child.uri == crs || child.prefix == "crs" {
-                if let n = child.localName, let v = child.stringValue, (child.children ?? []).allSatisfy({ $0.kind == .text }) { found[n] = v }
-            }
+            for a in node.attributes where a.uri == crs || a.prefix == "crs" { found[a.name] = a.value }
+            for child in node.children where (child.uri == crs || child.prefix == "crs") && child.children.isEmpty { found[child.name] = child.text }
             if found.keys.contains(where: { k in scalars.contains { $0.0 == k } || k.hasPrefix("HueAdjustment") || k == "ProcessVersion" }) {
                 values = found
                 element = node
@@ -71,13 +66,8 @@ public enum XMPPreset {
         guard let element else { throw ParseError.noSettings }
 
         func number(_ key: String) -> Double { values[key].flatMap { Double($0.replacingOccurrences(of: "+", with: "")) } ?? 0 }
-        func child(_ name: String) -> XMLElement? {
-            element.children?.first { $0.localName == name } as? XMLElement
-        }
-        func items(_ name: String) -> [String] {
-            guard let c = child(name), let li = try? c.nodes(forXPath: ".//*[local-name()='li']") else { return [] }
-            return li.compactMap(\.stringValue)
-        }
+        func child(_ name: String) -> XMLTree.Node? { element.children.first { $0.name == name } }
+        func items(_ name: String) -> [String] { child(name)?.all("li").map(\.text) ?? [] }
         func points(_ name: String) -> [CurvePoint] {
             items(name).compactMap { s in
                 let p = s.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }

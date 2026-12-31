@@ -1,4 +1,3 @@
-import AppKit
 import CoreImage
 import SwiftUI
 import AlbaCore
@@ -36,6 +35,7 @@ enum Theme: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { ["system": tr("Theo hệ thống", "System"), "light": tr("Sáng", "Light"), "dark": tr("Tối", "Dark")][rawValue]! }
     var icon: String { ["system": "circle.lefthalf.filled", "light": "sun.max", "dark": "moon"][rawValue]! }
+    #if os(macOS)
     var appearance: NSAppearance? {
         switch self {
         case .system: nil
@@ -43,6 +43,7 @@ enum Theme: String, CaseIterable, Identifiable {
         case .dark: NSAppearance(named: .darkAqua)
         }
     }
+    #endif
 }
 
 enum Language: String, CaseIterable, Identifiable {
@@ -52,7 +53,7 @@ enum Language: String, CaseIterable, Identifiable {
 
     var isEnglish: Bool {
         guard self == .system else { return self == .english }
-        let list = CFPreferencesCopyValue("AppleLanguages" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String] ?? []
+        let list = CFPreferencesCopyValue("AppleLanguages" as CFString, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String] ?? Locale.preferredLanguages
         return !(list.first { $0.hasPrefix("vi") || $0.hasPrefix("en") }?.hasPrefix("vi") ?? false)
     }
 
@@ -69,6 +70,8 @@ struct ExportProgress {
     var folder: URL?
     var problems: [String] = []
     var notes: [String] = []
+    /// The pictures written so far.
+    var files: [URL] = []
 }
 
 @MainActor
@@ -102,6 +105,16 @@ final class AppModel {
     /// Photos that are taken out of the session once the user agrees.
     private(set) var removing: Set<UUID> = []
     var removeWarning = false
+    /// iPad: a tap adds a photo to the selection, or takes it out.
+    var selecting = false
+    /// iPad: the panel is folded away to leave more room for the photo.
+    var panelHidden = false
+    /// iPad: the photo library is open to add photos.
+    var pickPhotos = false
+    /// iPad: the photo library is open to choose sample photos for a preset.
+    var pickSamples = false
+    /// iPad: exported pictures also go to the photo library.
+    var exportToPhotos = UserDefaults.standard.bool(forKey: "exportToPhotos") { didSet { UserDefaults.standard.set(exportToPhotos, forKey: "exportToPhotos") } }
     var showOriginal = false {
         didSet {
             canvas.compare = showOriginal ? .off : compare
@@ -121,7 +134,9 @@ final class AppModel {
             refresh()
         }
     }
+    #if os(macOS)
     @ObservationIgnored private let holdKey = HoldKey()
+    #endif
     var showClipping = false { didSet { refresh() } }
     private(set) var zoomScale: CGFloat = 1
     @ObservationIgnored private var zoomed = false
@@ -176,7 +191,7 @@ final class AppModel {
     private(set) var matching = false
     private(set) var learning = false
     var frames: [FrameTemplate] = []
-    var theme: Theme { didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme"); NSApp.appearance = theme.appearance } }
+    var theme: Theme { didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme"); applyTheme() } }
     var language: Language {
         didSet {
             UserDefaults.standard.set(language.rawValue, forKey: "language")
@@ -227,16 +242,30 @@ final class AppModel {
         let fm = FileManager.default
         let root = ProcessInfo.processInfo.environment["ALBA_HOME"].map { URL(fileURLWithPath: $0) }
         let support = (root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]).appendingPathComponent("Alba Studio")
+        #if os(macOS)
         library = root?.appendingPathComponent("Sessions") ?? fm.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("Alba Studio")
+        #else
+        // Shown as "Alba Studio" in the Files app.
+        library = root?.appendingPathComponent("Sessions") ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        #endif
         presetStore = PresetStore(folder: support.appendingPathComponent("Presets"))
         frameStore = FrameStore(folder: support.appendingPathComponent("Frames"))
         let d = UserDefaults.standard
         theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .system
         panelOnLeft = d.bool(forKey: "panelOnLeft")
         if let data = d.data(forKey: "exportOptions"), let o = try? JSONDecoder().decode(ExportOptions.self, from: data) { exportOptions = o }
+        let last = root == nil || Device.isPad ? d.string(forKey: "lastSession") : nil
+        #if os(macOS)
         if let path = d.string(forKey: "exportFolder") { exportFolder = URL(fileURLWithPath: path) }
-        let last = root == nil ? d.string(forKey: "lastSession") : nil
         session = Self.startingSession(after: last.flatMap { try? Session.load(URL(fileURLWithPath: $0)) }, in: library)
+        #else
+        // The system closes apps whenever it needs memory, so the iPad goes on where it was left.
+        // Only the name of the session is kept, because an update moves the app's own folder.
+        exportFolder = d.string(forKey: "exportFolder").flatMap(FolderAccess.reopen)
+        let library = library
+        session = last.flatMap { try? Session.load(library.appendingPathComponent($0)) } ?? Self.makeSession(named: Self.defaultName, in: library)
+        FolderAccess.restore(&session)
+        #endif
         presets = presetStore.all
         favorites = presetStore.favorites
         frames = frameStore.templates
@@ -285,7 +314,7 @@ final class AppModel {
     func start() {
         guard !started else { return }
         started = true
-        NSApp.appearance = theme.appearance
+        applyTheme()
         camera.onFile = { [weak self] name, data in self?.receive(name, .camera) { try data.write(to: $0, options: .atomic) } }
         camera.onDownloaded = { [weak self] name, url in
             self?.receive(name, .camera) { try FileManager.default.moveItem(at: url, to: $0) }
@@ -298,6 +327,7 @@ final class AppModel {
         camera.start()
         output.start(model: self)
         connectCanvas()
+        #if os(macOS)
         holdKey.start(modifiers: { [weak self] flags in
             guard let self else { return }
             canvas.modifiersChanged()
@@ -315,6 +345,9 @@ final class AppModel {
             canvas.hand = true
             return true
         } press: { [weak self] key, onSlider, shift, again in self?.press(key, onSlider: onSlider, shift: shift, again: again) ?? false }
+        #else
+        startPad()
+        #endif
         pipeline.warmUp(library)
         reloadSavedSessions()
         session.photos.forEach { refreshThumbnail($0.id) }
@@ -341,7 +374,12 @@ final class AppModel {
         canvas.onPaint = { [weak self] in self?.paint($0, $1, erase: $2) }
         canvas.onZoom = { [weak self] in self?.zoom(by: $0, at: $1, smooth: $2) }
         engine.onGlideEnd = { [weak self] in DispatchQueue.main.async { self?.restSoon() } }
+        #if os(macOS)
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
+        #else
+        canvas.onDoubleTap = { [weak self] in self?.toggleZoom(at: $0) }
+        canvas.onSwipe = { [weak self] in self?.movePhoto($0 > 0 ? 124 : 123) } // The same order as the arrow keys and the list.
+        #endif
         canvas.onResize = { [weak self] in self?.resized() }
         canvas.onAttach = { [weak self] in self?.draw(fast: false) }
     }
@@ -460,7 +498,7 @@ final class AppModel {
         flush()
         do {
             try saveQueue.sync { try session.save() }
-            if ProcessInfo.processInfo.environment["ALBA_HOME"] == nil { UserDefaults.standard.set(session.folder, forKey: "lastSession") }
+            if Device.isPad || ProcessInfo.processInfo.environment["ALBA_HOME"] == nil { UserDefaults.standard.set(Device.isPad ? session.folderURL.lastPathComponent : session.folder, forKey: "lastSession") }
             return true
         } catch {
             say(tr("Không lưu được phiên chụp: \(error.localizedDescription)", "Could not save the session: \(error.localizedDescription)"))
@@ -562,7 +600,7 @@ final class AppModel {
         }
         guard focus == r.photo else { return }
         if r.failed {
-            broken.insert(r.photo)
+            if !engine.paused { broken.insert(r.photo) }
             return
         }
         guard r.drawn else {
@@ -757,48 +795,35 @@ final class AppModel {
         saveSoon()
     }
 
+    #if os(macOS)
     func importFiles(_ urls: [URL]) {
-        var files: [URL] = []
-        for u in urls {
-            var dir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir) else { continue }
-            if dir.boolValue {
-                let all = FileManager.default.enumerator(at: u, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
-                files += (all?.allObjects as? [URL] ?? []).filter(ImageLoader.isImage).sorted { $0.path < $1.path }
-            } else if ImageLoader.isImage(u) { files.append(u) }
-        }
+        let files = ImageLoader.images(in: urls)
         let existing = Set(session.photos.map(\.path))
         let fresh = files.filter { !existing.contains($0.path) }
-        guard !fresh.isEmpty else { return say(files.isEmpty ? tr("Không có ảnh nào đọc được", "No readable photos") : tr("Các ảnh này đã có trong phiên", "These photos are already in the session")) }
+        guard !fresh.isEmpty else { return nothingAdded(found: !files.isEmpty) }
+        addFiles(fresh.map { ($0, $0.lastPathComponent) })
+    }
+    #endif
+
+    func nothingAdded(found: Bool) { say(found ? tr("Các ảnh này đã có trong phiên", "These photos are already in the session") : tr("Không có ảnh nào đọc được", "No readable photos")) }
+
+    /// Adds files with the names they had when they were chosen, and gives back the edits they had before.
+    func addFiles(_ fresh: [(url: URL, name: String)]) {
         flush()
-        let past = PastEdits.find(fresh, in: library, current: session)
+        let past = PastEdits.find(fresh.map(\.url), named: Dictionary(fresh.map { ($0.url, $0.name) }) { a, _ in a }, in: library, current: session)
         add(fresh.map {
-            var p = Photo(url: $0, originalName: $0.lastPathComponent, source: .folder, settings: past[$0] ?? session.defaults)
-            p.edited = past[$0] != nil
+            var p = Photo(url: $0.url, originalName: $0.name, source: .folder, settings: past[$0.url] ?? session.defaults)
+            p.edited = past[$0.url] != nil
             return p
         }, select: true)
+        #if os(iOS)
+        if session.backupFolder != nil { retryBackup() }
+        #endif
         if fresh.count > 1 { grid = true }
         let back = past.values.filter { $0 != EditSettings() }.count
         if back == 0 { say(tr("Đã thêm \(fresh.count) ảnh", "Photos added: \(fresh.count)")) } else {
             say(tr("Đã thêm \(fresh.count) ảnh, lấy lại chỉnh sửa lần trước của \(back) ảnh", "Photos added: \(fresh.count). Earlier edits restored: \(back)"))
         }
-    }
-
-    func chooseFiles() {
-        let p = NSOpenPanel()
-        p.allowsMultipleSelection = true
-        p.canChooseDirectories = true
-        p.prompt = tr("Thêm ảnh", "Add Photos")
-        if p.runModal() == .OK { importFiles(p.urls) }
-    }
-
-    func chooseFolder(_ prompt: String) -> URL? {
-        let p = NSOpenPanel()
-        p.canChooseFiles = false
-        p.canChooseDirectories = true
-        p.canCreateDirectories = true
-        p.prompt = prompt
-        return p.runModal() == .OK ? p.url : nil
     }
 
     func watch(_ url: URL?) {
@@ -844,7 +869,9 @@ final class AppModel {
     /// A click in the list of photos. The arrow keys follow it there.
     func click(_ id: UUID, command: Bool = false, shift: Bool = false) {
         arrowsOnPhotos = true
+        #if os(macOS)
         canvas.window?.makeFirstResponder(nil)
+        #endif
         select(id, command: command, shift: shift)
     }
 
@@ -919,6 +946,12 @@ final class AppModel {
         heldAtFit = !actualSize
     }
 
+    /// Goes to full size at `point`, or back to the whole photo.
+    func toggleZoom(at point: CGPoint) {
+        guard let fit = fitScale else { return }
+        zoom(to: actualSize ? fit : max(1, fit * 2), at: point)
+    }
+
     func zoomStep(_ direction: Int) {
         guard let fit = fitScale else { return }
         zoom(to: ZoomLayout.step(direction, from: actualSize ? zoomScale : fit, fit: fit))
@@ -953,7 +986,13 @@ final class AppModel {
     }
 
     /// The screen does not call for new frames while the window is covered.
-    private var onScreen: Bool { canvas.window?.occlusionState.contains(.visible) == true }
+    private var onScreen: Bool {
+        #if os(macOS)
+        canvas.window?.occlusionState.contains(.visible) == true
+        #else
+        canvas.window != nil && !engine.paused
+        #endif
+    }
 
     private func carry(from: CGRect, to: CGRect, pace: Double) {
         if onScreen { engine.glide(from: from, to: to, pace: pace) } else { engine.stopGlide() }
@@ -1215,28 +1254,24 @@ final class AppModel {
     }
 
     /// `chosen` keeps to the photos the user agreed to, also when a new shot has arrived since.
-    func removeSelected(_ chosen: Set<UUID>? = nil) {
+    func removeSelected(_ chosen: Set<UUID>? = nil, deleting: Bool = false) {
         flush()
         let ids = (chosen ?? Set(targets)).filter { index($0) != nil }
         guard !ids.isEmpty else { return }
         let next = focus.flatMap(index).flatMap { i in
             session.photos[i...].first { !ids.contains($0.id) }?.id ?? session.photos[..<i].last { !ids.contains($0.id) }?.id
         }
+        let files = deleting ? session.photos.filter { ids.contains($0.id) && $0.path.hasPrefix(session.originals.path) }.map(\.url) : []
         session.remove(ids)
+        files.forEach { try? FileManager.default.removeItem(at: $0) }
         ids.forEach { thumbnails.remove($0) }
         focus = next ?? session.photos.last?.id
         selection = focus.map { [$0] } ?? []
         refresh()
         saveSoon()
-        say(tr("Đã bỏ \(ids.count) ảnh khỏi phiên. File gốc vẫn còn trên máy.", "Photos removed from the session: \(ids.count). The original files are still on your Mac."))
-    }
-
-    func importPresets() {
-        let p = NSOpenPanel()
-        p.allowsMultipleSelection = true
-        p.message = tr("Chọn preset .xmp, .dng hoặc LUT .cube", "Choose .xmp or .dng presets, or a .cube LUT")
-        p.prompt = tr("Nhập", "Import")
-        if p.runModal() == .OK { importPresets(p.urls) }
+        if deleting { return say(tr("Đã bỏ \(ids.count) ảnh và xóa file trong app", "Photos removed and their files deleted: \(ids.count)")) }
+        say(Device.words(tr("Đã bỏ \(ids.count) ảnh khỏi phiên. File gốc vẫn còn trên máy.", "Photos removed from the session: \(ids.count). The original files are still on your Mac."),
+                         pad: tr("Đã bỏ \(ids.count) ảnh khỏi phiên. File vẫn còn trong app Tệp.", "Photos removed from the session: \(ids.count). The files are still in the Files app.")))
     }
 
     func importPresets(_ urls: [URL]) {
@@ -1250,15 +1285,6 @@ final class AppModel {
         }
         presets = presetStore.all
         if ok > 0 { say(last?.ignored.isEmpty == false && ok == 1 ? tr("Đã nhập \(last!.name). Bỏ qua: \(last!.ignoredTitles.joined(separator: ", "))", "Imported \(last!.name). Skipped: \(last!.ignoredTitles.joined(separator: ", "))") : tr("Đã nhập \(ok) preset", "Presets imported: \(ok)")) }
-    }
-
-    func learnPreset() {
-        let p = NSOpenPanel()
-        p.allowsMultipleSelection = true
-        p.allowedContentTypes = [.image]
-        p.message = tr("Chọn một hoặc nhiều ảnh có cùng kiểu màu bạn thích. Càng nhiều ảnh, preset càng sát.", "Choose one or more photos that share the look you like. More photos give a closer preset.")
-        p.prompt = tr("Tạo preset", "Create Preset")
-        if p.runModal() == .OK { learnPreset(from: p.urls) }
     }
 
     func learnPreset(from urls: [URL]) {
@@ -1281,7 +1307,8 @@ final class AppModel {
                     closedPresets.remove(new.groupTitle)
                     presetSteps += 1
                 }
-                say(tr("Đã tạo preset từ \(result.1) ảnh mẫu. Bấm chuột phải để đổi tên.", "Preset created from \(result.1) sample photos. Right-click it to rename."))
+                say(Device.words(tr("Đã tạo preset từ \(result.1) ảnh mẫu. Bấm chuột phải để đổi tên.", "Preset created from \(result.1) sample photos. Right-click it to rename."),
+                                 pad: tr("Đã tạo preset từ \(result.1) ảnh mẫu. Chạm giữ để đổi tên.", "Preset created from \(result.1) sample photos. Touch and hold it to rename.")))
             } catch { say(error.localizedDescription) }
         }
     }
@@ -1326,11 +1353,7 @@ final class AppModel {
         saveSoon()
     }
 
-    func importFrame() {
-        let p = NSOpenPanel()
-        p.allowedContentTypes = [.png]
-        p.prompt = tr("Thêm khung", "Add Frame")
-        guard p.runModal() == .OK, let u = p.url else { return }
+    func importFrame(_ u: URL) {
         do {
             let t = try frameStore.importPNG(u)
             frames = frameStore.templates
@@ -1364,6 +1387,10 @@ final class AppModel {
         save()
         watch(nil)
         session = s
+        #if os(iOS)
+        FolderAccess.restore(&session)
+        selecting = false
+        #endif
         mark = SessionMark(s)
         localizePatterns()
         reloadSavedSessions()
@@ -1381,6 +1408,23 @@ final class AppModel {
         s.photos.filter { $0.analysis?.needsUpdate != false }.forEach { inspect($0.id) }
         refresh()
     }
+
+    #if os(iOS)
+    /// Deletes a saved session with everything in it. The one that is open stays.
+    func deleteSession(_ url: URL) {
+        guard url.path != session.folder, url.deletingLastPathComponent().path == library.path || url.deletingLastPathComponent().standardizedFileURL == library.standardizedFileURL else { return }
+        do { try FileManager.default.removeItem(at: url) } catch { say(error.localizedDescription) }
+        reloadSavedSessions()
+    }
+
+    /// After a stay in the background, what was being drawn then is drawn again.
+    func returned() {
+        broken = []
+        previews.restart()
+        refresh()
+        session.photos.filter { thumbnails[$0.id] == nil }.forEach { refreshThumbnail($0.id) }
+    }
+    #endif
 
     func newSession(_ name: String) {
         flush()
@@ -1419,7 +1463,7 @@ final class AppModel {
             }
             for (number, p, r) in jobs {
                 if exportCancelled { break }
-                let outcome = await Task.detached(priority: .userInitiated) { () -> (String?, String?) in
+                let outcome = await whileActive { await Task.detached(priority: .userInitiated) { () -> (String?, String?, URL?) in
                     autoreleasepool {
                         do {
                             let stem = FileNaming.expand(options.pattern, session: name, original: p.name, date: p.info.captured ?? p.added, number: number)
@@ -1427,19 +1471,37 @@ final class AppModel {
                             try Exporter.export(p.url, request: r, options: options, to: url, renderer: renderer)
                             if options.writeSidecar && p.isRAW {
                                 let written = try Sidecar.write(for: p.url, request: r, replace: options.replaceSidecar)
-                                if !written { return (nil, tr("\(p.name): giữ file .xmp đã có", "\(p.name): kept the existing .xmp file")) }
+                                if !written { return (nil, tr("\(p.name): giữ file .xmp đã có", "\(p.name): kept the existing .xmp file"), url) }
                             }
-                            return (nil, nil)
-                        } catch { return ("\(p.name): \(error.localizedDescription)", nil) }
+                            return (nil, nil, url)
+                        } catch { return ("\(p.name): \(error.localizedDescription)", nil, nil) }
                     }
-                }.value
+                }.value } again: { $0.2.map { try? FileManager.default.removeItem(at: $0) } }
                 if let e = outcome.0 { export.problems.append(e) }
                 if let n = outcome.1 { export.notes.append(n) }
+                if let u = outcome.2 { export.files.append(u) }
                 export.done += 1
             }
+            #if os(iOS)
+            if exportToPhotos, let e = await PhotoLibrary.save(export.files) { export.problems.append(e) }
+            #endif
             export.running = false
             say(exportCancelled ? tr("Đã dừng xuất, xong \(export.done)/\(export.total)", "Export stopped at \(export.done)/\(export.total)") : tr("Đã xuất \(export.total - export.problems.count)/\(export.total) ảnh", "Exported \(export.total - export.problems.count)/\(export.total) photos"))
         }
+    }
+
+    /// iPadOS stops all drawing while the app is in the background, so work it interrupted is done again.
+    private func whileActive<T>(_ work: () async -> T, again: (T) -> Void) async -> T {
+        #if os(iOS)
+        while true {
+            await Background.shared.returned()
+            let before = Background.shared.trips, result = await work()
+            if Background.shared.trips == before { return result }
+            again(result)
+        }
+        #else
+        await work()
+        #endif
     }
 
     func cancelExport() { exportCancelled = true }
@@ -1450,7 +1512,8 @@ final class AppModel {
         flush()
         let ids = targets
         guard Collage.counts.contains(ids.count) else {
-            return say(tr("Hãy chọn từ 2 đến 4 ảnh để ghép. Giữ ⌘ và bấm để chọn thêm.", "Select 2 to 4 photos for a collage. Hold ⌘ and click to add more."))
+            return say(Device.words(tr("Hãy chọn từ 2 đến 4 ảnh để ghép. Giữ ⌘ và bấm để chọn thêm.", "Select 2 to 4 photos for a collage. Hold ⌘ and click to add more."),
+                                    pad: tr("Hãy chọn từ 2 đến 4 ảnh để ghép. Bấm Chọn rồi chạm vào từng ảnh.", "Select 2 to 4 photos for a collage. Tap Select, then tap each photo.")))
         }
         guard !ids.contains(where: broken.contains) else { return say(tr("Có ảnh không đọc được trong các ảnh đang chọn", "One of the selected photos can't be read")) }
         collage = CollageEditor(session.photos.filter { ids.contains($0.id) }.map { p in

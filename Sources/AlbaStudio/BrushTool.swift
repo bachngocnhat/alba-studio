@@ -1,5 +1,4 @@
 import AlbaCore
-import AppKit
 import SwiftUI
 
 /// The brush as it is set now, and the stroke being drawn.
@@ -42,7 +41,8 @@ extension AppModel {
         brush.shown = area?.adjusted != true
         brushing = true
         guideBrush()
-        if settings.areas.isEmpty { say(tr("Tô lên chỗ cần chỉnh. Giữ ⌥ để xóa, phím [ và ] để đổi cỡ.", "Paint over the part to change. Hold ⌥ to erase, [ and ] change the size.")) }
+        if settings.areas.isEmpty { say(Device.words(tr("Tô lên chỗ cần chỉnh. Giữ ⌥ để xóa, phím [ và ] để đổi cỡ.", "Paint over the part to change. Hold ⌥ to erase, [ and ] change the size."),
+                                                       pad: tr("Tô bằng ngón tay hoặc Apple Pencil. Dùng hai ngón để phóng và kéo ảnh.", "Paint with a finger or Apple Pencil. Use two fingers to zoom and move the photo."))) }
     }
 
     func stopBrushing() {
@@ -234,8 +234,8 @@ private struct Chip: View {
             Group { if let icon { Image(systemName: icon) } else { Text(text).monospacedDigit() } }
                 .font(.callout.weight(on ? .semibold : .regular))
                 .foregroundStyle(on ? Color.white : .primary)
-                .frame(minWidth: 22, minHeight: 22)
-                .background(Color(nsColor: on ? Brand.segment : Brand.track).opacity(on ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 5))
+                .frame(minWidth: Device.height(22, pad: 27), minHeight: Device.height(22, pad: 27))
+                .background(Color(platform: on ? Brand.segment : Brand.track).opacity(on ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

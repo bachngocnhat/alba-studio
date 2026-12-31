@@ -1,6 +1,6 @@
-import AppKit
 import SwiftUI
 
+#if os(macOS)
 struct AlbaSlider: NSViewRepresentable {
     let title: String
     let value: Double
@@ -53,6 +53,7 @@ struct AlbaSlider: NSViewRepresentable {
         s.needsDisplay = true
     }
 }
+#endif
 
 struct AlbaSwitch: ToggleStyle {
     @Environment(\.isEnabled) private var enabled
@@ -62,8 +63,8 @@ struct AlbaSwitch: ToggleStyle {
             Spacer(minLength: 8)
             Button { configuration.isOn.toggle() } label: {
                 Capsule()
-                    .fill(Color(nsColor: configuration.isOn ? Brand.switchOn : Brand.track))
-                    .frame(width: 34, height: 20)
+                    .fill(Color(platform: configuration.isOn ? Brand.switchOn : Brand.track))
+                    .frame(width: Device.height(34, pad: 38), height: Device.height(20, pad: 22))
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                         Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5).padding(2)
                     }
@@ -88,8 +89,8 @@ struct Segments<Value: Hashable>: View {
                 Button { selection = item.1 } label: {
                     Text(item.0).font(.callout.weight(on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(on ? Color.white : .primary)
-                        .frame(maxWidth: .infinity, minHeight: 20)
-                        .background(on ? Color(nsColor: Brand.segment) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        .frame(maxWidth: .infinity, minHeight: Device.height(20, pad: 25))
+                        .background(on ? Color(platform: Brand.segment) : .clear, in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -97,7 +98,7 @@ struct Segments<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .background(Color(nsColor: Brand.track).opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+        .background(Color(platform: Brand.track).opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

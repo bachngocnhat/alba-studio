@@ -1,5 +1,4 @@
 import AlbaCore
-import AppKit
 import SwiftUI
 
 /// One observable box per photo, so a new thumbnail redraws its own cell and not the whole strip.
@@ -52,7 +51,7 @@ private struct ThumbFace: View, Equatable {
 
     var body: some View {
         ZStack {
-            Color(nsColor: .controlBackgroundColor)
+            Color(platform: .well)
             if let t = box.image {
                 Image(decorative: t, scale: 1).resizable().aspectRatio(contentMode: .fit).padding(4)
             } else if broken {
@@ -71,10 +70,16 @@ private struct ThumbFace: View, Equatable {
         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Brand.primary : .clear, lineWidth: focused ? 3 : 1.5))
         .contentShape(Rectangle())
         .onTapGesture {
+            #if os(macOS)
             let f = NSEvent.modifierFlags
             model.click(id, command: f.contains(.command), shift: f.contains(.shift))
+            #else
+            let f = KeyCatcher.flags
+            model.click(id, command: model.selecting || f.contains(.command), shift: f.contains(.shift))
+            #endif
         }
         .contextMenu {
+            if Device.isPad && model.grid { Button(tr("Xem lớn", "Open"), systemImage: "photo") { model.select(id); model.grid = false } }
             Button(tr("Chép chỉnh sửa", "Copy Edits")) { model.select(id); model.copyEdits() }
             Button(tr("Dán chỉnh sửa", "Paste Edits")) { pick(); model.pasteEdits() }.disabled(model.clipboard == nil)
             if model.selection.count > 1, model.selection.contains(id) {
@@ -82,7 +87,7 @@ private struct ThumbFace: View, Equatable {
                 if model.canCollage { Button(tr("Ghép các ảnh đang chọn…", "Collage Selected Photos…")) { model.startCollage() } }
             }
             Divider()
-            Button(tr("Hiện file gốc trong Finder", "Show Original File in Finder")) { model.index(id).map { NSWorkspace.shared.activateFileViewerSelecting([model.session.photos[$0].url]) } }
+            Button(Device.words(tr("Hiện file gốc trong Finder", "Show Original File in Finder"), pad: tr("Mở file gốc trong Tệp", "Show Original in Files"))) { model.index(id).map { FileViewer.reveal(model.session.photos[$0].url) } }
             Button(tr("Bỏ khỏi phiên…", "Remove from Session…"), role: .destructive) { pick(); model.askToRemove() }
         }
         .accessibilityElement(children: .ignore)

@@ -1,5 +1,4 @@
 import AlbaCore
-import AppKit
 import SwiftUI
 
 enum OutputMode: String, CaseIterable, Identifiable {
@@ -8,6 +7,7 @@ enum OutputMode: String, CaseIterable, Identifiable {
     var title: String { ["selected": tr("Theo ảnh đang chọn", "Follow the selected photo"), "latest": tr("Luôn là ảnh mới nhất", "Always the newest photo"), "hold": tr("Giữ nguyên ảnh hiện tại", "Hold the current photo")][rawValue]! }
 }
 
+#if os(macOS)
 struct DisplayInfo: Identifiable, Equatable {
     var id: String
     var name: String
@@ -137,3 +137,4 @@ final class OutputController {
         drawn += 1
     }
 }
+#endif

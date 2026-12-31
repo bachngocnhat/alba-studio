@@ -42,7 +42,7 @@ struct Fold<Content: View>: View {
                 .accessibilityValue(open ? tr("Đang mở", "Expanded") : tr("Đang thu gọn", "Collapsed"))
                 if let reset { ResetIcon(visible: changed, help: tr("Đặt lại phần “\(title)”", "Reset “\(title)”")) { model.edit("reset \(key) \(Date())", only: onlyShown ? model.focus : nil, reset) } }
             }
-            .frame(height: 18)
+            .frame(height: Device.height(18, pad: 26))
             if open { content }
         }
     }

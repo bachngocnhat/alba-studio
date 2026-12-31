@@ -30,7 +30,7 @@ extension AppModel {
         let size = CGSize(width: p.info.width, height: p.info.height)
         let point = request(settings, p.analysis, p.info).sourcePoint(fraction, base: size, renderer: pipeline.renderer)
         guard let point, let part = parts.part(at: CGPoint(x: point.x / size.width, y: point.y / size.height)) else {
-            return say(tr("Chỗ này là nền. Hãy bấm vào một chủ thể đang được tô màu.", "This is the background. Click one of the tinted subjects."))
+            return say(tr("Chỗ này là nền. Hãy bấm vào một chủ thể đang được tô màu.", Device.words("This is the background. Click one of the tinted subjects.", pad: "This is the background. Tap one of the tinted subjects.")))
         }
         let on = !settings.skipped.contains(part)
         if on && parts.count - settings.skipped.count < 2 { return say(tr("Cần giữ lại ít nhất một chủ thể", "Keep at least one subject")) }
@@ -56,7 +56,7 @@ struct SubjectGroup: View {
                 .help(tr("Bấm vào từng người, con vật hay đồ vật trên ảnh để chọn hoặc bỏ", "Click each person, animal or thing in the photo to include or leave it out"))
                 .accessibilityAddTraits(model.choosing ? .isSelected : [])
                 if model.choosing {
-                    Text(tr("Màu cam là đang chọn, màu trắng là bỏ qua và sáng theo nền. Bấm lên ảnh để đổi.", "Orange is included. White is left out and lit like the background. Click the photo to change it."))
+                    Text(tr("Màu cam là đang chọn, màu trắng là bỏ qua và sáng theo nền. Bấm lên ảnh để đổi.", Device.words("Orange is included. White is left out and lit like the background. Click the photo to change it.", pad: "Orange is included. White is left out and lit like the background. Tap the photo to change it.")))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

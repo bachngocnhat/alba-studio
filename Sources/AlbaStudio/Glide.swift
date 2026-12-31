@@ -1,5 +1,5 @@
-import AppKit
 import QuartzCore
+import SwiftUI
 
 /// The photo lies on a free surface: any point of it can be brought to the middle of the view, whatever the zoom.
 enum ZoomLayout {
@@ -68,9 +68,14 @@ final class ScreenClock: NSObject {
 
     init(_ tick: @escaping () -> Void) { self.tick = tick }
 
-    func follow(_ view: NSView) {
+    func follow(_ view: PlatformView) {
         guard link == nil else { return }
+        #if os(macOS)
         link = view.displayLink(target: self, selector: #selector(refreshed))
+        #else
+        link = CADisplayLink(target: self, selector: #selector(refreshed))
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        #endif
         link?.isPaused = true
         link?.add(to: .main, forMode: .common)
     }

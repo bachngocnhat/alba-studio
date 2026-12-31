@@ -1,5 +1,4 @@
 import AlbaCore
-import AppKit
 import SwiftUI
 
 enum CompareMode: String { case off, split, side }
@@ -39,6 +38,7 @@ extension RenderRequest {
     }
 }
 
+#if os(macOS)
 @MainActor
 final class HoldKey {
     private var monitor: Any?
@@ -98,6 +98,7 @@ final class HoldKey {
         }
     }
 }
+#endif
 
 struct CompareBar: View {
     @Environment(AppModel.self) private var model
@@ -109,6 +110,7 @@ struct CompareBar: View {
                 }
                 .buttonStyle(.plain)
                 .help(tr("Đang phóng to. Bấm để về vừa khung (⌘0)", "Zoomed in. Click to fit the photo (⌘0)"))
+                .accessibilityIdentifier("zoomed")
                 Divider().frame(height: 16)
             }
             Image(systemName: model.holdOriginal ? "eye.fill" : "eye")
@@ -143,7 +145,7 @@ private struct CompareCell: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(.horizontal, 8).frame(height: 24)
             .foregroundStyle(on ? Color.white : .primary)
-            .background(on ? Color(nsColor: Brand.segment) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(on ? Color(platform: Brand.segment) : .clear, in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
     }
 }

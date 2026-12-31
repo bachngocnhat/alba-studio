@@ -2,8 +2,9 @@ import Foundation
 
 /// Finds how a photo was edited the last time, so adding it again continues where it was left.
 public enum PastEdits {
+    /// `named` tells the first name of files that were copied under another one.
     /// The latest edits of each file, taken from `current` first and then from the saved sessions, newest first.
-    public static func find(_ files: [URL], in library: URL, current: Session? = nil) -> [URL: EditSettings] {
+    public static func find(_ files: [URL], named: [URL: String] = [:], in library: URL, current: Session? = nil) -> [URL: EditSettings] {
         var found: [URL: EditSettings] = [:], waiting = files
         func take(_ s: Session) {
             // Photos taken out of a session are older than the ones still in it.
@@ -11,7 +12,7 @@ public enum PastEdits {
             let paths = Dictionary(edited.map { ($0.path, [$0]) }, uniquingKeysWith: +)
             let names = Dictionary(edited.map { ($0.originalName.lowercased(), [$0]) }, uniquingKeysWith: +)
             waiting.removeAll { u in
-                for p in (paths[u.path] ?? []) + (names[u.lastPathComponent.lowercased()] ?? []) {
+                for p in (paths[u.path] ?? []) + (names[(named[u] ?? u.lastPathComponent).lowercased()] ?? []) {
                     guard same(p, u) else { continue }
                     found[u] = p.settings
                     return true

@@ -1,6 +1,6 @@
 import AlbaCore
-import AppKit
 import CoreImage
+import SwiftUI
 import Metal
 import QuartzCore
 
@@ -148,7 +148,7 @@ final class LiveEngine {
         }
     }
 
-    @MainActor func follow(_ view: NSView) { clock.follow(view) }
+    @MainActor func follow(_ view: PlatformView) { clock.follow(view) }
 
     func nextStep() {
         lock.lock()
@@ -243,7 +243,27 @@ final class LiveEngine {
         layer.drawableSize.width > 1 && layer.drawableSize.height > 1 ? layer.nextDrawable() : nil
     }
 
+    /// The app is in the background, where iPadOS allows no drawing.
+    var paused: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return resting }
+        set { lock.lock(); resting = newValue; lock.unlock() }
+    }
+    private var resting = false
+
+    /// Frees the photos that are only kept to come back to them faster.
+    func trim() {
+        lock.lock()
+        if bases.count > 1 { bases.removeFirst(bases.count - 1) }
+        ahead = []
+        lock.unlock()
+        queue.async { [self] in
+            if healed.count > 1 { healed.removeFirst(healed.count - 1) }
+            if calm.count > 1 { calm.removeFirst(calm.count - 1) }
+        }
+    }
+
     private func draw(_ frame: LiveFrame, _ channel: LiveChannel, _ targets: [LiveChannel], _ ready: CAMetalDrawable?, _ look: Int) {
+        if paused { return }
         guard let base = try? base(frame) else {
             onReport?(channel, LiveReport(photo: frame.photo, failed: true))
             return
@@ -279,6 +299,7 @@ final class LiveEngine {
             if target == .main && moving == nil && frame.actualSize && report.sharp && frame.compare == .off { keepSharp(drawable.texture, report.imageRect, look) }
             #if DEBUG
             if capturing { captured[target] = read(drawable.texture) }
+            #if os(macOS)
             if target == .main {
                 let width = report.imageRect.width
                 drawable.addPresentedHandler { [weak self] d in
@@ -290,6 +311,7 @@ final class LiveEngine {
                     lock.unlock()
                 }
             }
+            #endif
             #endif
             drawable.present()
             if target == .main && moving == nil && recountDue && (!frame.fast || Date().timeIntervalSince(histogramTime) > 0.12) {
@@ -563,6 +585,9 @@ final class LiveEngine {
         return keep(image, key, baseSize)
     }
 
+    /// How many opened photos stay in memory. An iPad with little memory keeps fewer.
+    private static let keeps = Device.isPad ? (ProcessInfo.processInfo.physicalMemory > 7_000_000_000 ? 6 : 3) : 8
+
     private func kept(_ key: String) -> CIImage? {
         lock.lock()
         defer { lock.unlock() }
@@ -578,7 +603,7 @@ final class LiveEngine {
         // Two loads of one photo must end with one image, because later steps are cached by identity.
         if let i = bases.firstIndex(where: { $0.key == key }) { return bases[i].image }
         bases.append((key, image))
-        if bases.count > (baseSize > 3000 ? 4 : 8) { bases.removeFirst() }
+        if bases.count > (baseSize > 3000 ? Self.keeps / 2 : Self.keeps) { bases.removeFirst() }
         return image
     }
 
@@ -600,6 +625,7 @@ final class LiveEngine {
     }
 }
 
+#if os(macOS)
 final class PhotoCanvas: NSView {
     private let engine: LiveEngine
     private let channel: LiveChannel
@@ -953,3 +979,4 @@ final class PhotoCanvas: NSView {
 
     var shownWidth: CGFloat { imageRect.width / scale }
 }
+#endif

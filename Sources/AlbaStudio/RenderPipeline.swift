@@ -52,9 +52,23 @@ final class RenderPipeline {
         return image
     }
 
+    /// While the app is in the background nothing new is started, and what was under way is done again later.
+    var paused: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return resting }
+        set {
+            lock.lock()
+            resting = newValue
+            if newValue { (smalls, smallOrder) = ([:], []) }
+            lock.unlock()
+            work.isSuspended = newValue
+        }
+    }
+    private var resting = false
+
     func thumbnail(_ url: URL, _ request: RenderRequest, done: @escaping (CGImage?) -> Void) {
         work.addOperation { [self] in
             let image = autoreleasepool { (try? small(url)).flatMap { renderer.cgImage(renderer.render($0, request)) } }
+            if paused { return thumbnail(url, request, done: done) }
             DispatchQueue.main.async { done(image) }
         }
     }
@@ -64,6 +78,7 @@ final class RenderPipeline {
             autoreleasepool {
                 let info = ImageLoader.info(url)
                 let analysis = (try? ImageLoader.load(url, maxPixel: 1200)).map { Analyzer.analyze(renderer.materialize($0), context: renderer.context) }
+                if paused { return inspect(url, done: done) }
                 DispatchQueue.main.async { done(info, analysis) }
             }
         }

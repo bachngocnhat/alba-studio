@@ -1,0 +1,188 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		A1BA00000000000000000001 = { isa = PBXBuildFile; productRef = A1BA00000000000000000002; };
+		A1BA00000000000000000003 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Alba Studio.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1BA00000000000000000004 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AlbaStudioPadUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1BA00000000000000000005 = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A1BA00000000000000000006 = { isa = PBXFileSystemSynchronizedRootGroup; name = AlbaStudio; path = "../Sources/AlbaStudio"; sourceTree = "<group>"; };
+		A1BA00000000000000000007 = { isa = PBXFileSystemSynchronizedRootGroup; path = "Resources"; sourceTree = "<group>"; };
+		A1BA00000000000000000008 = { isa = PBXFileSystemSynchronizedRootGroup; path = "UITests"; sourceTree = "<group>"; };
+		A1BA00000000000000000009 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1BA0000000000000000000A = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1BA00000000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+		A1BA0000000000000000000B = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1BA0000000000000000000C = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1BA0000000000000000000D = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1BA0000000000000000000E = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1BA0000000000000000000F = { isa = PBXGroup; children = (A1BA00000000000000000003, A1BA00000000000000000004); name = Products; sourceTree = "<group>"; };
+		A1BA00000000000000000010 = { isa = PBXGroup; children = (A1BA00000000000000000006, A1BA00000000000000000007, A1BA00000000000000000008, A1BA00000000000000000005, A1BA0000000000000000000F); sourceTree = "<group>"; };
+		A1BA00000000000000000011 /* AlbaStudioPad */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1BA00000000000000000012;
+			buildPhases = (A1BA00000000000000000009, A1BA0000000000000000000A, A1BA0000000000000000000B);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (A1BA00000000000000000006, A1BA00000000000000000007);
+			name = AlbaStudioPad;
+			packageProductDependencies = (A1BA00000000000000000002);
+			productName = AlbaStudioPad;
+			productReference = A1BA00000000000000000003;
+			productType = "com.apple.product-type.application";
+		};
+		A1BA00000000000000000013 /* AlbaStudioPadUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1BA00000000000000000014;
+			buildPhases = (A1BA0000000000000000000C, A1BA0000000000000000000D, A1BA0000000000000000000E);
+			buildRules = ();
+			dependencies = (A1BA00000000000000000015);
+			fileSystemSynchronizedGroups = (A1BA00000000000000000008);
+			name = AlbaStudioPadUITests;
+			productName = AlbaStudioPadUITests;
+			productReference = A1BA00000000000000000004;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A1BA00000000000000000016 = { isa = PBXContainerItemProxy; containerPortal = A1BA00000000000000000017; proxyType = 1; remoteGlobalIDString = A1BA00000000000000000011; remoteInfo = AlbaStudioPad; };
+		A1BA00000000000000000015 = { isa = PBXTargetDependency; target = A1BA00000000000000000011; targetProxy = A1BA00000000000000000016; };
+		A1BA00000000000000000018 = { isa = XCLocalSwiftPackageReference; relativePath = ..; };
+		A1BA00000000000000000002 = { isa = XCSwiftPackageProductDependency; productName = AlbaCore; };
+		A1BA00000000000000000017 /* Project object */ = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2730; TargetAttributes = { A1BA00000000000000000013 = { TestTargetID = A1BA00000000000000000011; }; }; };
+			buildConfigurationList = A1BA00000000000000000019;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, vi, Base);
+			mainGroup = A1BA00000000000000000010;
+			packageReferences = (A1BA00000000000000000018);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A1BA0000000000000000000F;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A1BA00000000000000000011, A1BA00000000000000000013);
+		};
+		A1BA0000000000000000001A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		A1BA0000000000000000001B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+		A1BA0000000000000000001C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.albastudio.app;
+				PRODUCT_MODULE_NAME = AlbaStudio;
+				PRODUCT_NAME = "Alba Studio";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+			};
+			name = Debug;
+		};
+		A1BA0000000000000000001D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.albastudio.app;
+				PRODUCT_MODULE_NAME = AlbaStudio;
+				PRODUCT_NAME = "Alba Studio";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+			};
+			name = Release;
+		};
+		A1BA0000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = local.albastudio.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = AlbaStudioPad;
+			};
+			name = Debug;
+		};
+		A1BA0000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = local.albastudio.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = AlbaStudioPad;
+			};
+			name = Release;
+		};
+		A1BA00000000000000000019 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A1BA0000000000000000001A, A1BA0000000000000000001B);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1BA00000000000000000012 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A1BA0000000000000000001C, A1BA0000000000000000001D);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1BA00000000000000000014 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A1BA0000000000000000001E, A1BA0000000000000000001F);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = A1BA00000000000000000017;
+}

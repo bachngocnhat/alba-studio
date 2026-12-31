@@ -15,9 +15,16 @@ struct SessionSheet: View {
                 Button(tr("Hủy", "Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(tr("Tạo phiên", "Create"), action: create).buttonStyle(AlbaButton(kind: .main)).keyboardShortcut(.defaultAction)
             }
-        }.buttonStyle(AlbaButton()).padding(20).frame(width: 400)
+        }.buttonStyle(AlbaButton()).padding(20).sheetSize(width: 400)
     }
     private func create() { model.newSession(name); dismiss() }
+}
+
+enum ExportPlace {
+    @MainActor static func name(_ model: AppModel) -> String {
+        guard Device.isPad else { return (model.exportTarget.path as NSString).abbreviatingWithTildeInPath }
+        return model.exportFolder?.lastPathComponent ?? tr("Tệp › Alba Studio › \(model.session.folderURL.lastPathComponent) › Exports", "Files › Alba Studio › \(model.session.folderURL.lastPathComponent) › Exports")
+    }
 }
 
 struct ExportSheet: View {
@@ -54,20 +61,26 @@ struct ExportSheet: View {
                     Text(tr("sRGB (đăng mạng, in)", "sRGB (web, print)")).tag(false)
                     Text("Display P3").tag(true)
                 }
-                TextField(tr("Tên file", "File name"), text: $model.exportOptions.pattern).help(tr("Dùng {goc} {phien} {ngay} {gio} {so}", "Use {original} {session} {date} {time} {number}"))
+                LabeledContent(tr("Tên file", "File name")) {
+                    TextField(tr("Tên file", "File name"), text: $model.exportOptions.pattern).labelsHidden().multilineTextAlignment(.trailing)
+                }
+                .help(tr("Dùng {goc} {phien} {ngay} {gio} {so}", "Use {original} {session} {date} {time} {number}"))
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(tr("Lưu vào", "Save to"))
                         Spacer()
                         ResetIcon(visible: model.exportFolder != nil, help: tr("Về mặc định: thư mục Exports của phiên", "Back to default: the session's Exports folder")) { model.exportFolder = nil }
-                        Button(tr("Đổi…", "Change…")) { if let u = model.chooseFolder(tr("Lưu vào đây", "Save Here")) { model.setExportFolder(u) } }
+                        Button(tr("Đổi…", "Change…")) { model.chooseFolder(tr("Lưu vào đây", "Save Here")) { model.setExportFolder($0) } }
                     }
-                    Text((model.exportTarget.path as NSString).abbreviatingWithTildeInPath)
+                    Text(ExportPlace.name(model))
                         .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(model.exportTarget.path)
                     if model.exportFolderMissing {
                         Label(tr("Không thấy thư mục này. Hãy cắm lại ổ hoặc chọn nơi khác.", "This folder is missing. Reconnect the drive or choose another."), systemImage: "exclamationmark.triangle").font(.callout)
                     }
                 }
+                #if os(iOS)
+                Toggle(tr("Lưu thêm vào thư viện Ảnh", "Also save to the photo library"), isOn: $model.exportToPhotos)
+                #endif
                 Toggle(tr("Ghi file .xmp cạnh ảnh RAW để mở bằng Camera Raw", "Write an .xmp file next to each RAW for Camera Raw"), isOn: $model.exportOptions.writeSidecar)
                 if model.exportOptions.writeSidecar { Toggle(tr("Thay file .xmp đã có", "Replace existing .xmp files"), isOn: $model.exportOptions.replaceSidecar) }
             }
@@ -89,7 +102,10 @@ struct ExportSheet: View {
                 }.padding(.horizontal, 20)
             }
             HStack {
-                if let f = model.export.folder, !model.export.running { Button(tr("Mở thư mục", "Open Folder"), systemImage: "folder") { NSWorkspace.shared.open(f) } }
+                if let f = model.export.folder, !model.export.running { Button(tr("Mở thư mục", "Open Folder"), systemImage: "folder") { FileViewer.open(f) } }
+                #if os(iOS)
+                if !model.export.files.isEmpty, !model.export.running { ShareLink(items: model.export.files) { Label(tr("Chia sẻ", "Share"), systemImage: "square.and.arrow.up") } }
+                #endif
                 Spacer()
                 Button(tr("Đóng", "Close")) { dismiss() }.keyboardShortcut(.cancelAction)
                 if model.export.running { Button(tr("Dừng", "Stop")) { model.cancelExport() } } else {
@@ -98,6 +114,6 @@ struct ExportSheet: View {
             }.padding(20)
         }
         .buttonStyle(AlbaButton())
-        .frame(width: 520)
+        .sheetSize(width: 520)
     }
 }

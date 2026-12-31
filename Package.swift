@@ -3,7 +3,8 @@ import PackageDescription
 
 let package = Package(
     name: "AlbaStudio",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17)],
+    products: [.library(name: "AlbaCore", targets: ["AlbaCore"])],
     targets: [
         .target(name: "AlbaCore", swiftSettings: [.unsafeFlags(["-O"])]),
         .executableTarget(name: "AlbaStudio", dependencies: ["AlbaCore"]),

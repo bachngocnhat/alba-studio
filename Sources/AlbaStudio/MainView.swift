@@ -2,6 +2,7 @@ import PhotosUI
 import SwiftUI
 import AlbaCore
 
+#if os(macOS)
 struct PickedPhoto: Transferable {
     let url: URL
     static var transferRepresentation: some TransferRepresentation {
@@ -92,11 +93,15 @@ struct MainView: View {
         }
     }
 }
+#endif
 
 enum RemoveText {
     static func title(_ n: Int) -> String { n == 1 ? tr("Bỏ ảnh này khỏi phiên?", "Remove this photo from the session?") : tr("Bỏ \(n) ảnh đang chọn khỏi phiên?", "Remove the \(n) selected photos from the session?") }
     static func button(_ n: Int) -> String { n == 1 ? tr("Bỏ ảnh", "Remove Photo") : tr("Bỏ \(n) ảnh", "Remove \(n) Photos") }
-    static var note: String { tr("File gốc vẫn còn trên máy. Thêm lại ảnh thì các chỉnh sửa cũng trở lại.", "The original files stay on your Mac. If you add the photos again, their edits come back.") }
+    static var note: String {
+        Device.words(tr("File gốc vẫn còn trên máy. Thêm lại ảnh thì các chỉnh sửa cũng trở lại.", "The original files stay on your Mac. If you add the photos again, their edits come back."),
+                     pad: tr("Bỏ ảnh thì file vẫn nằm trong app Tệp. Xóa luôn file sẽ lấy lại dung lượng nhưng không hoàn tác được. Ảnh trong thư viện Ảnh không bị ảnh hưởng.", "Removed photos keep their files in the Files app. Deleting the files too frees space and can't be undone. Your photo library is not affected."))
+    }
 }
 
 struct SessionMenu: View {
@@ -104,7 +109,7 @@ struct SessionMenu: View {
     var body: some View {
         Menu {
             Button(tr("Phiên chụp mới…", "New Session…"), systemImage: "plus") { model.showSession = true }
-            Button(tr("Mở thư mục phiên", "Open Session Folder"), systemImage: "folder") { NSWorkspace.shared.open(model.session.folderURL) }
+            Button(tr("Mở thư mục phiên", "Open Session Folder"), systemImage: "folder") { FileViewer.open(model.session.folderURL) }
             if !model.savedSessions.isEmpty {
                 Section(tr("Mở lại phiên trước", "Reopen a Previous Session")) {
                     ForEach(model.savedSessions.prefix(15), id: \.self) { u in Button(u.lastPathComponent) { model.openSession(u) } }
@@ -132,9 +137,9 @@ struct ViewToggles: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        Toggle(isOn: $model.showOriginal) { Label(tr("Ảnh gốc", "Original"), systemImage: "rectangle.righthalf.inset.filled") }.help(tr("Xem ảnh gốc (⌘B)", "Show original (⌘B)"))
-        Toggle(isOn: $model.showClipping) { Label(tr("Cháy/thiếu sáng", "Clipping"), systemImage: "exclamationmark.triangle") }.help(tr("Đánh dấu vùng cháy và thiếu sáng (⌘J)", "Mark blown highlights and crushed shadows (⌘J)"))
-        Toggle(isOn: $model.actualSize) { Label("100%", systemImage: "plus.magnifyingglass") }.help(tr("Phóng 100% (⌘1). Giữ ⌘ và cuộn chuột để phóng to, thu nhỏ", "Zoom to 100% (⌘1). Hold ⌘ and scroll to zoom"))
+        Toggle(isOn: $model.showOriginal) { BarLabel(title: tr("Ảnh gốc", "Original"), icon: "rectangle.righthalf.inset.filled") }.help(tr("Xem ảnh gốc (⌘B)", "Show original (⌘B)"))
+        Toggle(isOn: $model.showClipping) { BarLabel(title: tr("Cháy/thiếu sáng", "Clipping"), icon: "exclamationmark.triangle") }.help(tr("Đánh dấu vùng cháy và thiếu sáng (⌘J)", "Mark blown highlights and crushed shadows (⌘J)"))
+        Toggle(isOn: $model.actualSize) { BarLabel(title: "100%", icon: "plus.magnifyingglass") }.help(tr("Phóng 100% (⌘1). Giữ ⌘ và cuộn chuột để phóng to, thu nhỏ", "Zoom to 100% (⌘1). Hold ⌘ and scroll to zoom"))
     }
 }
 
@@ -156,7 +161,7 @@ struct AppearanceMenu: View {
             Picker(tr("Ngôn ngữ", "Language"), selection: $model.language) {
                 ForEach(Language.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.inline)
-        } label: { Label(tr("Giao diện", "Appearance"), systemImage: model.theme.icon) }
+        } label: { BarLabel(title: tr("Giao diện", "Appearance"), icon: model.theme.icon) }
         .help(tr("Sáng, tối và vị trí thanh công cụ", "Appearance, panel side and language"))
     }
 }
@@ -164,7 +169,7 @@ struct AppearanceMenu: View {
 struct CollageButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Button { model.startCollage() } label: { Label(tr("Ghép ảnh", "Collage"), systemImage: "rectangle.3.group") }
+        Button { model.startCollage() } label: { BarLabel(title: tr("Ghép ảnh", "Collage"), icon: "rectangle.3.group") }
             .disabled(model.session.photos.count < 2)
             .help(tr("Ghép 2 đến 4 ảnh đang chọn thành một ảnh (⇧⌘G)", "Put the 2 to 4 selected photos in one picture (⇧⌘G)"))
     }
@@ -173,12 +178,13 @@ struct CollageButton: View {
 struct ExportButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Button { model.showExport = true } label: { Label(tr("Xuất ảnh", "Export"), systemImage: "square.and.arrow.up") }
+        Button { model.showExport = true } label: { BarLabel(title: tr("Xuất ảnh", "Export"), icon: "square.and.arrow.up") }
             .disabled(model.session.photos.isEmpty)
             .help(tr("Xuất ảnh (⌘E)", "Export (⌘E)"))
     }
 }
 
+#if os(macOS)
 struct OutputMenu: View {
     @Environment(AppModel.self) private var model
     var body: some View {
@@ -200,6 +206,7 @@ struct OutputMenu: View {
         .help(tr("Hiện ảnh toàn màn hình ngoài", "Show the photo full screen on another display"))
     }
 }
+#endif
 
 struct CenterView: View {
     @Environment(AppModel.self) private var model
@@ -209,7 +216,7 @@ struct CenterView: View {
             HStack(spacing: 0) {
                 if strip == .left { SideFilmstrip(); Divider() }
                 ZStack(alignment: .top) {
-                    Color(nsColor: .underPageBackgroundColor)
+                    Color(platform: .workspace)
                     if model.session.photos.isEmpty { EmptyState() } else if model.grid { GridView() } else { Viewer() }
                     if let t = model.toast {
                         Text(t).padding(.horizontal, 14).padding(.vertical, 9)
@@ -238,23 +245,43 @@ struct EmptyState: View {
             (Text("Alba").bold().foregroundStyle(Brand.text) + Text(" Studio").fontWeight(.light)).font(.system(size: 34))
             Text(tr("Chưa có ảnh trong phiên này", "No photos in this session yet")).font(.title2)
             Text(tr("Cắm máy ảnh rồi chụp, hoặc kéo ảnh vào đây.", "Connect a camera and shoot, or drop photos here.")).foregroundStyle(.secondary)
+            #if os(macOS)
             Button(tr("Chọn ảnh…", "Choose Photos…"), systemImage: "photo.badge.plus") { model.chooseFiles() }.buttonStyle(AlbaButton(kind: .main)).controlSize(.large)
+            #else
+            HStack(spacing: 10) {
+                Button(tr("Từ thư viện Ảnh", "From Photos"), systemImage: "photo.on.rectangle") { model.pickPhotos = true }.buttonStyle(AlbaButton(kind: .main))
+                Button(tr("Từ Tệp, thẻ nhớ", "From Files or Card"), systemImage: "folder") { model.chooseFiles() }.buttonStyle(AlbaButton())
+            }
+            .controlSize(.large)
+            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(platform: .panel))
     }
 }
 
-struct CanvasHost: NSViewRepresentable {
+#if os(macOS)
+typealias CanvasRepresentable = NSViewRepresentable
+#else
+typealias CanvasRepresentable = UIViewRepresentable
+#endif
+
+struct CanvasHost: CanvasRepresentable {
     let model: AppModel
     let grid: Bool
     let draggable: Bool
 
     final class Coordinator { var start: CGPoint? }
     func makeCoordinator() -> Coordinator { Coordinator() }
+    #if os(macOS)
     func makeNSView(context: Context) -> PhotoCanvas { model.canvas }
+    func updateNSView(_ canvas: PhotoCanvas, context: Context) { update(canvas, context) }
+    #else
+    func makeUIView(context: Context) -> PhotoCanvas { model.canvas }
+    func updateUIView(_ canvas: PhotoCanvas, context: Context) { update(canvas, context) }
+    #endif
 
-    func updateNSView(_ canvas: PhotoCanvas, context: Context) {
+    private func update(_ canvas: PhotoCanvas, _ context: Context) {
         canvas.showGrid = grid
         let state = context.coordinator
         canvas.onDrag = draggable ? { move, ended in
@@ -331,6 +358,33 @@ struct GridView: View {
     }
 }
 
+private struct Checkbox: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.toggleStyle(.checkbox)
+        #else
+        content.toggleStyle(CheckboxStyle())
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The iPad has no checkboxes of its own.
+private struct CheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
+                configuration.label
+            }
+            .frame(maxHeight: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+    }
+}
+#endif
+
 struct StatusBar: View {
     @Environment(AppModel.self) private var model
     var body: some View {
@@ -338,12 +392,12 @@ struct StatusBar: View {
         HStack(spacing: 14) {
             if let p = model.photo {
                 Text(p.name).lineLimit(1).truncationMode(.middle)
-                Group {
+                if !(Device.isPad && model.selection.count > 1) { Group {
                     if let v = p.info.shutterText { Text(v) }
                     if let v = p.info.aperture { Text(String(format: "f/%g", v)) }
                     if let v = p.info.iso { Text("ISO \(v)") }
                     if let v = p.info.focalLength { Text(String(format: "%gmm", v)) }
-                }.monospacedDigit().foregroundStyle(.secondary)
+                }.monospacedDigit().foregroundStyle(.secondary) }
                 if p.needsLevelReview {
                     Button(tr("Xem lại cân ngang", "Check horizon"), systemImage: "level") { model.tool = .crop }.buttonStyle(.plain).foregroundStyle(Brand.selected).underline()
                 }
@@ -353,16 +407,23 @@ struct StatusBar: View {
                 ProgressView(value: Double(model.export.done), total: Double(max(model.export.total, 1))).tint(Brand.primary).frame(width: 90)
                 Text(tr("Xuất \(model.export.done)/\(model.export.total)", "Exporting \(model.export.done)/\(model.export.total)")).monospacedDigit()
             }
+            if model.selecting && model.selection.count < model.session.photos.count {
+                Button(tr("Chọn tất cả", "Select All"), systemImage: "checkmark.circle") { model.selectAll() }.buttonStyle(.plain)
+            }
             if model.selection.count > 1 {
                 Text(tr("Đang chọn \(model.selection.count) ảnh", "\(model.selection.count) photos selected")).foregroundStyle(.secondary)
+            }
+            // Without a keyboard there is no Delete key, so on the iPad the button is there for one photo too.
+            if model.selection.count > 1 || Device.isPad && model.photo != nil {
                 Button(tr("Bỏ khỏi phiên…", "Remove from Session…"), systemImage: "trash") { model.askToRemove() }.buttonStyle(.plain)
                     .help(tr("Bỏ các ảnh đang chọn khỏi phiên (phím Delete)", "Remove the selected photos from the session (Delete key)"))
             }
-            Toggle(tr("Tự chuyển sang ảnh mới", "Jump to new photos"), isOn: $model.followNew).toggleStyle(.checkbox)
+            Toggle(tr("Tự chuyển sang ảnh mới", "Jump to new photos"), isOn: $model.followNew).modifier(Checkbox())
         }
-        .font(.callout)
+        .font(Device.isPad ? .footnote : .callout)
+        .lineLimit(1)
         .padding(.horizontal, 12)
-        .frame(height: 30)
+        .frame(height: Device.height(30, pad: 32))
         .background(.bar)
     }
 }

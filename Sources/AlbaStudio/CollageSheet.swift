@@ -1,5 +1,4 @@
 import AlbaCore
-import AppKit
 import SwiftUI
 
 /// One collage being put together. Nothing here changes the photos themselves.
@@ -110,18 +109,31 @@ struct CollageSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                CollagePreview(editor: editor).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(.primary.opacity(0.05))
-                Divider()
-                ScrollView { controls.padding(18) }.frame(width: 310)
+            GeometryReader { g in
+                // A tall iPad screen has no room for the settings beside the picture.
+                if g.size.width < 700 {
+                    VStack(spacing: 0) {
+                        preview.frame(height: g.size.height * 0.5)
+                        Divider()
+                        ScrollView { controls.padding(18) }
+                    }
+                } else {
+                    HStack(spacing: 0) {
+                        preview
+                        Divider()
+                        ScrollView { controls.padding(18) }.frame(width: Device.isPad ? 340 : 310)
+                    }
+                }
             }
             Divider()
             footer.padding(.horizontal, 20).padding(.vertical, 14)
         }
         .buttonStyle(AlbaButton())
-        .frame(width: 940, height: 680)
+        .sheetSize(width: 940, height: 680)
         .task { await editor.load() }
     }
+
+    private var preview: some View { CollagePreview(editor: editor).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(.primary.opacity(0.05)) }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -181,7 +193,12 @@ struct CollageSheet: View {
         return HStack(spacing: 12) {
             if let url = editor.saved {
                 Label(tr("Đã lưu \(url.lastPathComponent)", "Saved \(url.lastPathComponent)"), systemImage: "checkmark.circle").font(.callout).lineLimit(1)
-                Button(tr("Hiện trong Finder", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                #if os(iOS)
+                ShareLink(item: url) { Label(tr("Chia sẻ", "Share"), systemImage: "square.and.arrow.up") }
+                Button(tr("Lưu vào Ảnh", "Save to Photos")) { Task { model.say(await PhotoLibrary.save([url]) ?? tr("Đã lưu vào thư viện Ảnh", "Saved to the photo library")); dismiss() } }
+                #else
+                RevealButton(url: url)
+                #endif
             } else if let e = editor.problem { Label(e, systemImage: "exclamationmark.triangle").font(.callout).lineLimit(2) }
             Spacer()
             Picker(tr("Cỡ", "Size"), selection: $editor.scale) {
@@ -190,7 +207,7 @@ struct CollageSheet: View {
             Button(tr("Đóng", "Close")) { dismiss() }.keyboardShortcut(.cancelAction)
             Button(editor.saving ? tr("Đang lưu…", "Saving…") : tr("Lưu ảnh ghép", "Save Collage")) { editor.save(to: model.exportTarget, quality: model.exportOptions.quality) }
                 .buttonStyle(AlbaButton(kind: .main)).keyboardShortcut(.defaultAction).disabled(editor.saving || model.exportFolderMissing)
-                .help(tr("Lưu vào ", "Saves to ") + (model.exportTarget.path as NSString).abbreviatingWithTildeInPath)
+                .help(tr("Lưu vào ", "Saves to ") + ExportPlace.name(model))
         }
     }
 
