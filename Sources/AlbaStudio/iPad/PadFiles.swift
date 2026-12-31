@@ -66,7 +66,7 @@ enum PhotoLibrary {
         guard !files.isEmpty else { return nil }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            return tr("App chưa được phép lưu vào thư viện Ảnh. Hãy bật trong Cài đặt của iPad.", "The app may not add to your photo library. Allow it in the iPad's Settings.")
+            return tr("App chưa được phép lưu vào thư viện Ảnh. Hãy bật trong Cài đặt của máy.", "The app may not add to your photo library. Allow it in Settings.")
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {

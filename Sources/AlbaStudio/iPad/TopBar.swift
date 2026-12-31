@@ -84,7 +84,7 @@ struct TopBar: View {
     }
 }
 
-private struct BarButton: ButtonStyle {
+struct BarButton: ButtonStyle {
     var on = false
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, on: on) }
 

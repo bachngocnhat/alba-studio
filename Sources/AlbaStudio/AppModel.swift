@@ -107,6 +107,8 @@ final class AppModel {
     var removeWarning = false
     /// iPad: a tap adds a photo to the selection, or takes it out.
     var selecting = false
+    /// iPhone: the photos whose cells are on screen.
+    @ObservationIgnored var shownCells: Set<UUID> = []
     /// iPad: the panel is folded away to leave more room for the photo.
     var panelHidden = false
     /// iPad: the photo library is open to add photos.
@@ -234,11 +236,12 @@ final class AppModel {
         let chosen = Language(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .system
         chosen.apply()
         language = chosen
+        Renderer.wide = Device.isPhone
         let pipeline = RenderPipeline()
         let engine = LiveEngine(renderer: pipeline.renderer)
         self.pipeline = pipeline
         self.engine = engine
-        canvas = PhotoCanvas(engine: engine, channel: .main, inset: 16)
+        canvas = PhotoCanvas(engine: engine, channel: .main, inset: Device.isPhone ? 8 : 16)
         let fm = FileManager.default
         let root = ProcessInfo.processInfo.environment["ALBA_HOME"].map { URL(fileURLWithPath: $0) }
         let support = (root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]).appendingPathComponent("Alba Studio")
@@ -263,12 +266,18 @@ final class AppModel {
         // Only the name of the session is kept, because an update moves the app's own folder.
         exportFolder = d.string(forKey: "exportFolder").flatMap(FolderAccess.reopen)
         let library = library
-        session = last.flatMap { try? Session.load(library.appendingPathComponent($0)) } ?? Self.makeSession(named: Self.defaultName, in: library)
+        session = last.flatMap { try? Session.load(library.appendingPathComponent($0)) } ?? Self.makeSession(named: Device.isPhone ? "Photos" : Self.defaultName, in: library)
         FolderAccess.restore(&session)
         #endif
         presets = presetStore.all
         favorites = presetStore.favorites
         frames = frameStore.templates
+        if Device.isPhone {
+            // Screens and photos of phones show more colors than sRGB.
+            if d.data(forKey: "exportOptions") == nil { exportOptions.displayP3 = true }
+            (pipeline.smallSize, pipeline.smallCount) = (480, 80)
+            (grid, tool) = (true, .preset)
+        }
         localizePatterns()
         focus = session.photos.last?.id
         selection = focus.map { [$0] } ?? []
@@ -324,8 +333,10 @@ final class AppModel {
         camera.onFound = { [pipeline] make, model in
             DispatchQueue.global(qos: .utility).async { pipeline.warmUp(WarmUp.Camera(make: make, model: model)) }
         }
-        camera.start()
-        output.start(model: self)
+        if !Device.isPhone {
+            camera.start()
+            output.start(model: self)
+        }
         connectCanvas()
         #if os(macOS)
         holdKey.start(modifiers: { [weak self] flags in
@@ -350,7 +361,8 @@ final class AppModel {
         #endif
         pipeline.warmUp(library)
         reloadSavedSessions()
-        session.photos.forEach { refreshThumbnail($0.id) }
+        // The iPhone keeps all its photos in one place, so it draws the pictures only as they are scrolled into view.
+        if !Device.isPhone { session.photos.forEach { refreshThumbnail($0.id) } }
         session.photos.filter { $0.analysis?.needsUpdate != false }.forEach { inspect($0.id) }
         refresh()
     }
@@ -805,21 +817,21 @@ final class AppModel {
     }
     #endif
 
-    func nothingAdded(found: Bool) { say(found ? tr("Các ảnh này đã có trong phiên", "These photos are already in the session") : tr("Không có ảnh nào đọc được", "No readable photos")) }
+    func nothingAdded(found: Bool) { say(found && Device.isPhone ? tr("Ảnh này đã có trong app", "Already in the app") : found ? tr("Các ảnh này đã có trong phiên", "These photos are already in the session") : tr("Không có ảnh nào đọc được", "No readable photos")) }
 
     /// Adds files with the names they had when they were chosen, and gives back the edits they had before.
     func addFiles(_ fresh: [(url: URL, name: String)]) {
         flush()
         let past = PastEdits.find(fresh.map(\.url), named: Dictionary(fresh.map { ($0.url, $0.name) }) { a, _ in a }, in: library, current: session)
         add(fresh.map {
-            var p = Photo(url: $0.url, originalName: $0.name, source: .folder, settings: past[$0.url] ?? session.defaults)
+            var p = Photo(url: $0.url, originalName: $0.name, source: .folder, settings: past[$0.url] ?? (Device.isPhone ? Self.untouched($0.url) : session.defaults))
             p.edited = past[$0.url] != nil
             return p
         }, select: true)
         #if os(iOS)
         if session.backupFolder != nil { retryBackup() }
         #endif
-        if fresh.count > 1 { grid = true }
+        if fresh.count > 1 { grid = true } else if Device.isPhone { grid = false }
         let back = past.values.filter { $0 != EditSettings() }.count
         if back == 0 { say(tr("Đã thêm \(fresh.count) ảnh", "Photos added: \(fresh.count)")) } else {
             say(tr("Đã thêm \(fresh.count) ảnh, lấy lại chỉnh sửa lần trước của \(back) ảnh", "Photos added: \(fresh.count). Earlier edits restored: \(back)"))
@@ -899,7 +911,8 @@ final class AppModel {
 
     func choosePreset(_ id: String?, suggested: Bool = false) {
         onSuggestion = suggested
-        edit("preset") { $0.presetID = id; $0.presetAmount = 1 }
+        let strength = usualStrength
+        edit("preset") { $0.presetID = id; $0.presetAmount = strength }
     }
 
     func chooseLevel(_ path: WritableKeyPath<EditSettings, Double>, _ level: Double) { edit("\(path) level \(Date())") { $0[keyPath: path] = $0[keyPath: path] == level ? 0 : level } }
@@ -1219,8 +1232,19 @@ final class AppModel {
         compare = compare == mode ? .off : mode
     }
 
+    /// How a photo starts on the iPhone. Its pictures were finished by the camera already, so they stay as they are until something is chosen.
+    static func untouched(_ url: URL) -> EditSettings {
+        var s = EditSettings()
+        s.autoEnabled = ImageLoader.isRAW(url)
+        return s
+    }
+
+    /// The presets are made for RAW photos. On a picture that has its contrast and color already, full strength is too much.
+    var usualStrength: Double { Device.isPhone && photo?.isRAW == false ? 0.75 : 1 }
+
     func resetEdits() {
-        edit("reset\(Date())") { $0 = EditSettings() }
+        let start = Device.isPhone ? photo.map { Self.untouched($0.url) } ?? EditSettings() : EditSettings()
+        edit("reset\(Date())") { $0 = start }
         flush()
     }
 
@@ -1269,6 +1293,7 @@ final class AppModel {
         selection = focus.map { [$0] } ?? []
         refresh()
         saveSoon()
+        if Device.isPhone { return say(tr("Đã bỏ \(ids.count) ảnh", "Photos removed: \(ids.count)")) }
         if deleting { return say(tr("Đã bỏ \(ids.count) ảnh và xóa file trong app", "Photos removed and their files deleted: \(ids.count)")) }
         say(Device.words(tr("Đã bỏ \(ids.count) ảnh khỏi phiên. File gốc vẫn còn trên máy.", "Photos removed from the session: \(ids.count). The original files are still on your Mac."),
                          pad: tr("Đã bỏ \(ids.count) ảnh khỏi phiên. File vẫn còn trong app Tệp.", "Photos removed from the session: \(ids.count). The files are still in the Files app.")))
@@ -1404,7 +1429,7 @@ final class AppModel {
         focus = s.photos.last?.id
         selection = focus.map { [$0] } ?? []
         save()
-        s.photos.forEach { refreshThumbnail($0.id) }
+        if !Device.isPhone { s.photos.forEach { refreshThumbnail($0.id) } }
         s.photos.filter { $0.analysis?.needsUpdate != false }.forEach { inspect($0.id) }
         refresh()
     }
@@ -1422,7 +1447,7 @@ final class AppModel {
         broken = []
         previews.restart()
         refresh()
-        session.photos.filter { thumbnails[$0.id] == nil }.forEach { refreshThumbnail($0.id) }
+        session.photos.filter { thumbnails[$0.id] == nil && (!Device.isPhone || broken.contains($0.id) || shownCells.contains($0.id)) }.forEach { refreshThumbnail($0.id) }
     }
     #endif
 
@@ -1443,7 +1468,8 @@ final class AppModel {
         exportFolder = url.standardizedFileURL.path == session.exports.standardizedFileURL.path ? nil : url
     }
 
-    func runExport(_ ids: [UUID], to folder: URL) {
+    /// `then` takes the finished files. It is still part of the export, so the progress stays until it is done.
+    func runExport(_ ids: [UUID], to folder: URL, options chosen: ExportOptions? = nil, then: (([URL]) async -> Void)? = nil) {
         flush()
         let photos = session.photos.filter { ids.contains($0.id) }
         guard !photos.isEmpty, !export.running else { return }
@@ -1452,7 +1478,7 @@ final class AppModel {
             export = ExportProgress(total: photos.count, problems: [tr("Không thấy thư mục lưu \"\(folder.lastPathComponent)\". Hãy cắm lại ổ hoặc chọn thư mục khác.", "The folder \"\(folder.lastPathComponent)\" is missing. Reconnect the drive or choose another folder.")])
             return
         }
-        let options = exportOptions, renderer = pipeline.renderer, name = session.name
+        let options = chosen ?? exportOptions, renderer = pipeline.renderer, name = session.name
         exportCancelled = false
         export = ExportProgress(total: jobs.count, running: true, folder: folder)
         Task {
@@ -1481,6 +1507,11 @@ final class AppModel {
                 if let n = outcome.1 { export.notes.append(n) }
                 if let u = outcome.2 { export.files.append(u) }
                 export.done += 1
+            }
+            if let then {
+                await then(export.files)
+                export.running = false
+                return
             }
             #if os(iOS)
             if exportToPhotos, let e = await PhotoLibrary.save(export.files) { export.problems.append(e) }

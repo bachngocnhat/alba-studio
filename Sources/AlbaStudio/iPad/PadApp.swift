@@ -14,11 +14,11 @@ struct WorkText: ViewModifier {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    /// The app is laid out for the wide side of the iPad only.
-    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { .landscape }
+    /// The app is laid out for the wide side of the iPad, and for the iPhone held upright.
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { Device.isPhone ? .portrait : .landscape }
 
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        if session.role == .windowExternalDisplayNonInteractive { return OutputScene.configuration(session.role) }
+        if session.role == .windowExternalDisplayNonInteractive, !Device.isPhone { return OutputScene.configuration(session.role) }
         return UISceneConfiguration(name: nil, sessionRole: session.role)
     }
 }
@@ -30,7 +30,7 @@ struct AlbaStudioApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PadMainView()
+            Group { if Device.isPhone { PhoneMainView() } else { PadMainView() } }
                 .id(model.language)
                 .environment(model)
                 .modifier(ControlTint())

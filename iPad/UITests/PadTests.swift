@@ -9,6 +9,7 @@ class PadCase: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .phone, "Made for the iPad")
         guard let samples = env["ALBA_SAMPLES"] else { throw XCTSkip("No sample photos") }
         home = FileManager.default.temporaryDirectory.appendingPathComponent("alba-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

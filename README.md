@@ -1,6 +1,6 @@
 # Alba Studio
 
-A native app for tethered shooting on the Mac and the iPad. Photos appear as you shoot, get an automatic correction and your preset, and can be shown full screen on a second display.
+A native app for tethered shooting on the Mac and the iPad, with an iPhone version for editing finished photos. Photos appear as you shoot, get an automatic correction and your preset, and can be shown full screen on a second display.
 
 ## Features
 
@@ -17,7 +17,7 @@ A native app for tethered shooting on the Mac and the iPad. Photos appear as you
 
 ## Requirements
 
-- macOS 14 or later, or iPadOS 17 or later
+- macOS 14 or later, or iPadOS or iOS 17 or later
 - Xcode, to build from source
 
 ## Build and run
@@ -61,6 +61,21 @@ The interface tests need a folder of photos with the names used in `iPad/UITests
 ```bash
 TEST_RUNNER_ALBA_SAMPLES=<folder> xcodebuild test -project iPad/AlbaStudio.xcodeproj -scheme "Alba Studio iPad" -configuration Debug -destination "platform=iOS Simulator,name=iPad Pro 11-inch (M5)"
 ```
+
+## iPhone version
+
+The iPhone version is made for photos the phone took and for JPG files, held upright. It is the same Xcode project: connect the iPhone, choose it as the destination and press Run.
+
+- **All photos** is the first screen. Add photos from the photo library or the Files app and tap one to edit it. There are no sessions.
+- **One photo** has its tools at the bottom: presets as pictures of the photo itself, light, effects, crop and frame. Tap the open tool again to fold it away, and swipe the photo for the next one.
+- **Select** several photos to edit them together, paste edits, make a collage, save or remove them.
+- **Save** puts a finished copy in the photo library or shares it. The original in the library stays as it is.
+- A JPG or HEIC opens unchanged, with automatic light and color off, and presets start at 75%, because the phone has already processed it. RAW files start as on the Mac.
+- Colors are shown and saved in Display P3. The extra brightness of HDR photos is not kept in the saved copy.
+- Tethering, watching a folder, backups, an external display and `.xmp` export are not in this version.
+- It has only been tried in the simulator so far.
+
+The interface tests need a folder with the names used in `iPad/UITests/PhoneTests.swift`, and an iPhone simulator as the destination.
 
 ## Connecting a Sony ZV-E10
 
@@ -115,8 +130,8 @@ Use `{session}`, `{date}`, `{time}`, `{number}` and `{original}`. The Vietnamese
 ## Source layout
 
 - `Sources/AlbaCore`: image processing, presets, frames, Sony protocol and export.
-- `Sources/AlbaStudio`: interface, USB connection and external display, shared by both versions. `iPad` inside it has what only the iPad needs.
-- `iPad`: Xcode project, icon and interface tests of the iPad version.
+- `Sources/AlbaStudio`: interface, USB connection and external display, shared by all versions. `iPad` inside it has what the iPad needs, most of which the iPhone uses too, and `iPhone` has the screens of the iPhone.
+- `iPad`: Xcode project, icon and interface tests of the iPad and iPhone versions.
 
 ## About the film looks
 

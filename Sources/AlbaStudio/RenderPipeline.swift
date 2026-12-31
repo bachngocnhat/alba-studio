@@ -9,6 +9,8 @@ final class RenderPipeline {
     private let lock = NSLock()
     private var smalls: [String: CIImage] = [:]
     private var smallOrder: [String] = []
+    /// The longest side of the small pictures, and how many of them stay in memory.
+    var smallSize: CGFloat = 360, smallCount = 300
     private var warmed: Set<WarmUp.Camera> = []
 
     init() {
@@ -43,11 +45,11 @@ final class RenderPipeline {
         let hit = smalls[url.path]
         lock.unlock()
         if let hit { return hit }
-        let image = renderer.materialize(try ImageLoader.load(url, maxPixel: 360))
+        let image = renderer.materialize(try ImageLoader.load(url, maxPixel: smallSize))
         lock.lock()
         smalls[url.path] = image
         smallOrder.append(url.path)
-        if smallOrder.count > 300 { smalls[smallOrder.removeFirst()] = nil }
+        if smallOrder.count > smallCount { smalls[smallOrder.removeFirst()] = nil }
         lock.unlock()
         return image
     }

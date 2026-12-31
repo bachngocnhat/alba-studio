@@ -380,10 +380,10 @@ struct PresetPanel: View {
         }
         .menuStyle(.button).buttonStyle(AlbaButton(kind: .tile))
         .help(tr("Lưu, nhập, hoặc để app dựng preset từ ảnh có màu bạn thích", "Save, import, or let the app build a preset from photos with colors you like"))
-        if !model.usesDefaults { UseForNewRow() }
+        if !model.usesDefaults && !Device.isPhone { UseForNewRow() }
         if model.settings.presetID != nil {
             VStack(alignment: .leading, spacing: 10) {
-                SliderRow(title: tr("Độ mạnh", "Strength"), path: \.presetAmount, range: 0...1.5, reset: 1, format: "%.2f")
+                SliderRow(title: tr("Độ mạnh", "Strength"), path: \.presetAmount, range: 0...1.5, reset: model.usualStrength, format: "%.2f")
                 Picker(tr("Khi trùng với Auto", "When Auto overlaps"), selection: model.binding(\.presetReplacesAuto)) {
                     Text(tr("Cộng thêm", "Add together")).tag(false)
                     Text(tr("Preset thay Auto", "Preset replaces Auto")).tag(true)
@@ -729,7 +729,7 @@ struct InfoPanel: View {
                 InfoRow(title: tr("Ngày giờ chụp", "Captured"), value: i.captured?.formatted(date: .numeric, time: .standard))
                 InfoRow(title: tr("Kích thước", "Dimensions"), value: i.width > 0 ? "\(i.width) × \(i.height)" : nil)
                 InfoRow(title: tr("Dung lượng", "File size"), value: ByteCountFormatter.string(fromByteCount: i.fileSize, countStyle: .file))
-                InfoRow(title: tr("Sao lưu", "Backup"), value: ["none": tr("Không", "None"), "pending": tr("Đang chép", "Copying"), "done": tr("Đã xong", "Done"), "failed": tr("Lỗi", "Failed")][p.backup.rawValue])
+                if !Device.isPhone { InfoRow(title: tr("Sao lưu", "Backup"), value: ["none": tr("Không", "None"), "pending": tr("Đang chép", "Copying"), "done": tr("Đã xong", "Done"), "failed": tr("Lỗi", "Failed")][p.backup.rawValue]) }
             }
             Group2(title: tr("Máy và thông số", "Camera and settings")) {
                 InfoRow(title: tr("Máy ảnh", "Camera"), value: i.camera)
@@ -740,7 +740,7 @@ struct InfoPanel: View {
                 InfoRow(title: tr("Tiêu cự", "Focal length"), value: i.focalLength.map { String(format: "%g mm", $0) })
                 if i.camera == nil && i.iso == nil { Text(tr("Ảnh này không kèm thông số chụp.", "This photo has no shooting data.")).font(.callout).foregroundStyle(.secondary) }
             }
-            RevealButton(url: p.url)
+            if !Device.isPhone { RevealButton(url: p.url) }
         } else { Text(tr("Chọn một ảnh để xem thông tin.", "Select a photo to see its details.")).foregroundStyle(.secondary) }
     }
 }

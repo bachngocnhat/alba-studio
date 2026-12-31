@@ -42,7 +42,7 @@ extension AppModel {
         brushing = true
         guideBrush()
         if settings.areas.isEmpty { say(Device.words(tr("Tô lên chỗ cần chỉnh. Giữ ⌥ để xóa, phím [ và ] để đổi cỡ.", "Paint over the part to change. Hold ⌥ to erase, [ and ] change the size."),
-                                                       pad: tr("Tô bằng ngón tay hoặc Apple Pencil. Dùng hai ngón để phóng và kéo ảnh.", "Paint with a finger or Apple Pencil. Use two fingers to zoom and move the photo."))) }
+                                                       pad: Device.isPhone ? tr("Tô bằng ngón tay. Dùng hai ngón để phóng và kéo ảnh.", "Paint with a finger. Use two fingers to zoom and move the photo.") : tr("Tô bằng ngón tay hoặc Apple Pencil. Dùng hai ngón để phóng và kéo ảnh.", "Paint with a finger or Apple Pencil. Use two fingers to zoom and move the photo."))) }
     }
 
     func stopBrushing() {

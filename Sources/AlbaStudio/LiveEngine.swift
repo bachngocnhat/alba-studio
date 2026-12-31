@@ -75,7 +75,7 @@ final class LiveEngine {
     private var histogramTime = Date.distantPast
     /// A new look was only shown moving so far, so its histogram is still to come.
     private var recountDue = false
-    private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    private let screen = Renderer.screen
     var onReport: ((LiveChannel, LiveReport) -> Void)?
 
     init(renderer: Renderer) {
@@ -90,7 +90,7 @@ final class LiveEngine {
         layer.device = device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = false
-        layer.colorspace = sRGB
+        layer.colorspace = screen
         layer.isOpaque = false
         layer.contentsGravity = .resizeAspect
         layer.allowsNextDrawableTimeout = true
@@ -291,7 +291,7 @@ final class LiveEngine {
             if target == .main, moving != nil || (frame.actualSize && !report.sharp), let sharp = sharpPart(frame, report.imageRect, size, look) { image = sharp.composited(over: image) }
             let whole = CGRect(origin: .zero, size: size)
             let destination = CIRenderDestination(mtlTexture: drawable.texture, commandBuffer: nil)
-            destination.colorSpace = sRGB
+            destination.colorSpace = screen
             destination.isFlipped = true
             destination.alphaMode = .premultiplied
             let task = try? context.startTask(toRender: image.composited(over: CIImage(color: .clear)).cropped(to: whole), from: whole, to: destination, at: .zero)
@@ -347,7 +347,7 @@ final class LiveEngine {
         c.waitUntilCompleted()
         let data = Data(bytes: buffer.contents(), count: row * t.height)
         return CGDataProvider(data: data as CFData).flatMap {
-            CGImage(width: t.width, height: t.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: sRGB,
+            CGImage(width: t.width, height: t.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: screen,
                     bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                     provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
@@ -485,7 +485,7 @@ final class LiveEngine {
 
     private func sharpPart(_ frame: LiveFrame, _ rect: CGRect, _ size: CGSize, _ look: Int) -> CIImage? {
         guard frame.compare == .off, let kept = sharpView, kept.look == look, kept.texture.width == Int(size.width), kept.texture.height == Int(size.height),
-              let image = CIImage(mtlTexture: kept.texture, options: [.colorSpace: sRGB]) else { return nil }
+              let image = CIImage(mtlTexture: kept.texture, options: [.colorSpace: screen]) else { return nil }
         let k = rect.width / kept.rect.width, whole = CGRect(origin: .zero, size: size)
         // The texture is stored from the top down.
         return image.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height)).cropped(to: kept.rect.intersection(whole))

@@ -96,6 +96,8 @@ final class CollageEditor: Identifiable {
         }
     }
 
+    func fail(_ text: String) { problem = text }
+
     func finished() async { await task?.value }
 }
 
@@ -126,14 +128,18 @@ struct CollageSheet: View {
                 }
             }
             Divider()
+            #if os(iOS)
+            if Device.isPhone { phoneFooter } else { footer.padding(.horizontal, 20).padding(.vertical, 14) }
+            #else
             footer.padding(.horizontal, 20).padding(.vertical, 14)
+            #endif
         }
         .buttonStyle(AlbaButton())
         .sheetSize(width: 940, height: 680)
         .task { await editor.load() }
     }
 
-    private var preview: some View { CollagePreview(editor: editor).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(.primary.opacity(0.05)) }
+    private var preview: some View { CollagePreview(editor: editor).padding(Device.isPhone ? 14 : 24).frame(maxWidth: .infinity, maxHeight: .infinity).background(.primary.opacity(0.05)) }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -210,6 +216,35 @@ struct CollageSheet: View {
                 .help(tr("Lưu vào ", "Saves to ") + ExportPlace.name(model))
         }
     }
+
+    #if os(iOS)
+    private var phoneFooter: some View {
+        VStack(spacing: 8) {
+            if let e = editor.problem { Label(e, systemImage: "exclamationmark.triangle").font(.footnote) }
+            HStack(spacing: 8) {
+                Button(tr("Đóng", "Close")) { dismiss() }
+                Spacer(minLength: 0)
+                Button(tr("Chia sẻ", "Share"), systemImage: "square.and.arrow.up") { finish(share: true) }
+                Button(editor.saving ? tr("Đang lưu…", "Saving…") : tr("Lưu vào Ảnh", "Save to Photos")) { finish(share: false) }.buttonStyle(AlbaButton(kind: .main))
+            }
+            .disabled(editor.saving)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    private func finish(share: Bool) {
+        Task {
+            editor.save(to: PhoneOutput.folder(), quality: model.exportOptions.quality)
+            await editor.finished()
+            guard let url = editor.saved else { return }
+            if share { return PhoneOutput.share([url]) }
+            if let e = await PhotoLibrary.save([url]) { return editor.fail(e) }
+            model.selecting = false
+            model.say(tr("Đã lưu ảnh ghép vào thư viện Ảnh", "Collage saved to your photo library"))
+            dismiss()
+        }
+    }
+    #endif
 
     private func hex(_ s: String) -> CGColor {
         let c = Renderer.color(s)

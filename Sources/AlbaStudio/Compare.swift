@@ -125,7 +125,8 @@ struct CompareBar: View {
             .accessibilityAction { model.showOriginal.toggle() }
             Divider().frame(height: 16)
             mode(.split, "square.lefthalf.filled", tr("Chia đôi trước/sau, kéo vạch để so (⌘\\)", "Split before/after, drag the line to compare (⌘\\)"))
-            mode(.side, "rectangle.split.2x1", tr("Hai ảnh cạnh nhau (⇧⌘\\)", "Side by side (⇧⌘\\)"))
+            // Upright, two photos side by side would be too small to judge.
+            if !Device.isPhone { mode(.side, "rectangle.split.2x1", tr("Hai ảnh cạnh nhau (⇧⌘\\)", "Side by side (⇧⌘\\)")) }
         }
         .font(.callout)
         .padding(3)

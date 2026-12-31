@@ -95,11 +95,16 @@ struct MainView: View {
 }
 #endif
 
+@MainActor
 enum RemoveText {
-    static func title(_ n: Int) -> String { n == 1 ? tr("Bỏ ảnh này khỏi phiên?", "Remove this photo from the session?") : tr("Bỏ \(n) ảnh đang chọn khỏi phiên?", "Remove the \(n) selected photos from the session?") }
+    static func title(_ n: Int) -> String {
+        if Device.isPhone { return n == 1 ? tr("Bỏ ảnh này?", "Remove this photo?") : tr("Bỏ \(n) ảnh đang chọn?", "Remove the \(n) selected photos?") }
+        return n == 1 ? tr("Bỏ ảnh này khỏi phiên?", "Remove this photo from the session?") : tr("Bỏ \(n) ảnh đang chọn khỏi phiên?", "Remove the \(n) selected photos from the session?")
+    }
     static func button(_ n: Int) -> String { n == 1 ? tr("Bỏ ảnh", "Remove Photo") : tr("Bỏ \(n) ảnh", "Remove \(n) Photos") }
     static var note: String {
-        Device.words(tr("File gốc vẫn còn trên máy. Thêm lại ảnh thì các chỉnh sửa cũng trở lại.", "The original files stay on your Mac. If you add the photos again, their edits come back."),
+        if Device.isPhone { return tr("Các chỉnh sửa trong app sẽ mất. Ảnh trong thư viện Ảnh không bị ảnh hưởng.", "The edits in this app will be lost. Your photo library is not affected.") }
+        return Device.words(tr("File gốc vẫn còn trên máy. Thêm lại ảnh thì các chỉnh sửa cũng trở lại.", "The original files stay on your Mac. If you add the photos again, their edits come back."),
                      pad: tr("Bỏ ảnh thì file vẫn nằm trong app Tệp. Xóa luôn file sẽ lấy lại dung lượng nhưng không hoàn tác được. Ảnh trong thư viện Ảnh không bị ảnh hưởng.", "Removed photos keep their files in the Files app. Deleting the files too frees space and can't be undone. Your photo library is not affected."))
     }
 }
@@ -151,13 +156,13 @@ struct AppearanceMenu: View {
             Picker(tr("Giao diện", "Appearance"), selection: $model.theme) {
                 ForEach(Theme.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
             }.pickerStyle(.inline)
-            Picker(tr("Thanh công cụ", "Tool panel"), selection: $model.panelOnLeft) {
+            if !Device.isPhone { Picker(tr("Thanh công cụ", "Tool panel"), selection: $model.panelOnLeft) {
                 Label(tr("Bên trái", "On the left"), systemImage: "sidebar.left").tag(true)
                 Label(tr("Bên phải", "On the right"), systemImage: "sidebar.right").tag(false)
             }.pickerStyle(.inline)
             Picker(tr("Dải ảnh trong app", "Photo strip in the app"), selection: $model.filmstrip) {
                 ForEach([StripPlace.bottom, .left, .right]) { Text($0.title).tag($0) }
-            }.pickerStyle(.inline)
+            }.pickerStyle(.inline) }
             Picker(tr("Ngôn ngữ", "Language"), selection: $model.language) {
                 ForEach(Language.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.inline)
@@ -218,13 +223,7 @@ struct CenterView: View {
                 ZStack(alignment: .top) {
                     Color(platform: .workspace)
                     if model.session.photos.isEmpty { EmptyState() } else if model.grid { GridView() } else { Viewer() }
-                    if let t = model.toast {
-                        Text(t).padding(.horizontal, 14).padding(.vertical, 9)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
-                            .padding(12)
-                            .onTapGesture { model.toast = nil }
-                    }
+                    Toast()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -233,6 +232,19 @@ struct CenterView: View {
             if strip == .bottom { Divider(); Filmstrip() }
             Divider()
             StatusBar()
+        }
+    }
+}
+
+struct Toast: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if let t = model.toast {
+            Text(t).padding(.horizontal, 14).padding(.vertical, 9)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
+                .padding(12)
+                .onTapGesture { model.toast = nil }
         }
     }
 }

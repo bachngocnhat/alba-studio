@@ -10,12 +10,16 @@ typealias PlatformColor = UIColor
 typealias PlatformView = UIView
 #endif
 
-/// The few things that differ between the Mac and the iPad inside shared views.
+/// The few things that differ between the Mac, the iPad and the iPhone inside shared views.
 enum Device {
     #if os(macOS)
     static let isPad = false
+    static let isPhone = false
     #else
+    /// True on the iPhone too: both are used with fingers and work on copies of the photos.
     static let isPad = true
+    /// The iPhone has screens of its own, and one collection of photos in place of sessions.
+    @MainActor static let isPhone = UIDevice.current.userInterfaceIdiom == .phone
     #endif
 
     /// Controls are a little taller on the iPad, so a finger hits them without making them look heavy.

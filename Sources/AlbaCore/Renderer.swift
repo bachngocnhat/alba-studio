@@ -48,6 +48,10 @@ public struct RenderRequest {
 
 public final class Renderer {
     public let context: CIContext
+    /// Keeps colors that sRGB cannot show, as phones take and show them. Set before the first renderer is made.
+    public nonisolated(unsafe) static var wide = false
+    /// What pictures on screen are drawn in.
+    public static var screen: CGColorSpace { wide ? CGColorSpace(name: CGColorSpace.displayP3)! : sRGB }
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private let sRGB = Renderer.sRGB
     private lazy var clipCube = ColorBaker.clippingCube()
@@ -105,6 +109,23 @@ public final class Renderer {
         return applyCube(gain(image, 1 / CGFloat(ColorBaker.headroom)), ColorBaker.bake(a, lut: nil, lutAmount: 0, dimension: n), n).cropped(to: image.extent)
     }
 
+    /// The color table knows only sRGB. What a color had beyond it is added again, in step with how much color the edits left.
+    private static let widen: CIColorKernel? = (try? CIKernel.kernels(withMetalString: """
+    #include <CoreImage/CoreImage.h>
+    using namespace metal;
+    extern "C" { namespace coreimage {
+        [[stitchable]] float4 widen(sample_t now, sample_t was) {
+            float3 inside = clamp(was.rgb, 0.0, 1.0);
+            float low = min(was.r, min(was.g, was.b));
+            if (low >= 0.0) { return now; }
+            float before = max(inside.r, max(inside.g, inside.b)) - min(inside.r, min(inside.g, inside.b));
+            float after = max(now.r, max(now.g, now.b)) - min(now.r, min(now.g, now.b));
+            float k = clamp(after / max(before, 0.0001), 0.0, 1.0);
+            return float4(now.rgb + (was.rgb - inside) * k, now.a);
+        }
+    } }
+    """))?.first as? CIColorKernel
+
     private static func gain(_ image: CIImage, _ k: CGFloat) -> CIImage {
         image.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
@@ -138,7 +159,9 @@ public final class Renderer {
         image = subject.apply(image, r.analysis, skipped: r.settings.skipped, subject: r.settings.subjectLight, background: r.settings.backgroundLight, size: size, transform: g.transform)
         let areas = r.settings.areas.compactMap { area in area.adjusted ? brush.mask(area, on: before, r.analysis, size: size, transform: g.transform).map { (area, $0) } : nil }
         for (area, mask) in areas { image = brush.tone(image, area, mask, exposure: a.exposure) }
+        let whole = image
         image = Self.applyCube(Self.gain(image, 1 / CGFloat(ColorBaker.headroom)), cube(a, r, n), n).cropped(to: rect)
+        if Self.wide, let k = Self.widen { image = k.apply(extent: rect, arguments: [image, whole])?.cropped(to: rect) ?? image }
         if r.settings.skin > 0, let faces = r.analysis.faces {
             image = skin.apply(image, before: before, faces: faces, amount: r.settings.skin / 100, size: size, transform: g.transform)
         }
@@ -291,7 +314,7 @@ public final class Renderer {
     }
 
     public func cgImage(_ image: CIImage, deep: Bool = false, colorSpace: CGColorSpace? = nil) -> CGImage? {
-        context.createCGImage(image, from: image.extent.integral, format: deep ? .RGBA16 : .RGBA8, colorSpace: colorSpace ?? sRGB)
+        context.createCGImage(image, from: image.extent.integral, format: deep ? .RGBA16 : .RGBA8, colorSpace: colorSpace ?? Self.screen)
     }
 
     public func histogram(_ image: CIImage) -> Histogram {
