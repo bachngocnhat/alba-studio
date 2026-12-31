@@ -22,7 +22,7 @@ extension AppModel {
     func open(_ shortcut: Shortcut) {
         switch shortcut {
         case let .tool(t):
-            if tool != t { tool = t }
+            if tool != t { tool = t } else if t == .preset { arrowsOnPhotos = false }
         case .eyedropper:
             if tool != .light { tool = .light }
             startPicking()

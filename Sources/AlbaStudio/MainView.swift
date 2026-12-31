@@ -50,6 +50,10 @@ struct MainView: View {
             Button(tr("Ghi đè chỉnh sửa", "Overwrite Edits"), role: .destructive) { model.pasteEdits(confirmed: true) }
             Button(tr("Hủy", "Cancel"), role: .cancel) {}
         } message: { Text(tr("Dán sẽ thay chỉnh sửa hiện có của các ảnh đang chọn. Bạn vẫn hoàn tác được bằng ⌘Z.", "Pasting replaces the current edits on the selected photos. You can undo it with ⌘Z.")) }
+        .confirmationDialog(RemoveText.title(model.removing.count), isPresented: $model.removeWarning) {
+            Button(RemoveText.button(model.removing.count), role: .destructive) { model.removeSelected(model.removing) }.keyboardShortcut(.defaultAction)
+            Button(tr("Hủy", "Cancel"), role: .cancel) {}
+        } message: { Text(RemoveText.note) }
     }
 
     private var subtitle: String {
@@ -87,6 +91,12 @@ struct MainView: View {
             ExportButton()
         }
     }
+}
+
+enum RemoveText {
+    static func title(_ n: Int) -> String { n == 1 ? tr("Bỏ ảnh này khỏi phiên?", "Remove this photo from the session?") : tr("Bỏ \(n) ảnh đang chọn khỏi phiên?", "Remove the \(n) selected photos from the session?") }
+    static func button(_ n: Int) -> String { n == 1 ? tr("Bỏ ảnh", "Remove Photo") : tr("Bỏ \(n) ảnh", "Remove \(n) Photos") }
+    static var note: String { tr("File gốc vẫn còn trên máy. Thêm lại ảnh thì các chỉnh sửa cũng trở lại.", "The original files stay on your Mac. If you add the photos again, their edits come back.") }
 }
 
 struct SessionMenu: View {
@@ -294,17 +304,29 @@ struct Filmstrip: View {
 
 struct GridView: View {
     @Environment(AppModel.self) private var model
+    private static let cell: CGFloat = 170, gap: CGFloat = 12
+    /// As many as the adaptive grid below fits in, for the ↑ and ↓ keys.
+    static func columns(_ width: CGFloat) -> Int { max(Int((width + gap) / (cell + gap)), 1) }
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 12)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.cell), spacing: Self.gap)], spacing: 14) {
                 ForEach(model.session.photos) { p in
                     VStack(spacing: 5) {
                         Thumb(photo: p, height: 140)
                         Text(p.name).font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     }
                     .simultaneousGesture(TapGesture(count: 2).onEnded { model.select(p.id); model.grid = false })
+                    .id(p.id)
                 }
-            }.padding(16)
+            }
+            .background(GeometryReader { g in
+                Color.clear.onChange(of: g.size.width, initial: true) { _, w in model.gridColumns = Self.columns(w) }
+            })
+            .padding(16)
+        }
+        .onAppear { if let f = model.focus { proxy.scrollTo(f) } }
+        .onChange(of: model.focus) { _, f in if let f { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(f) } } }
         }
     }
 }
@@ -331,7 +353,11 @@ struct StatusBar: View {
                 ProgressView(value: Double(model.export.done), total: Double(max(model.export.total, 1))).tint(Brand.primary).frame(width: 90)
                 Text(tr("Xuất \(model.export.done)/\(model.export.total)", "Exporting \(model.export.done)/\(model.export.total)")).monospacedDigit()
             }
-            if model.selection.count > 1 { Text(tr("Đang chọn \(model.selection.count) ảnh", "\(model.selection.count) photos selected")).foregroundStyle(.secondary) }
+            if model.selection.count > 1 {
+                Text(tr("Đang chọn \(model.selection.count) ảnh", "\(model.selection.count) photos selected")).foregroundStyle(.secondary)
+                Button(tr("Bỏ khỏi phiên…", "Remove from Session…"), systemImage: "trash") { model.askToRemove() }.buttonStyle(.plain)
+                    .help(tr("Bỏ các ảnh đang chọn khỏi phiên (phím Delete)", "Remove the selected photos from the session (Delete key)"))
+            }
             Toggle(tr("Tự chuyển sang ảnh mới", "Jump to new photos"), isOn: $model.followNew).toggleStyle(.checkbox)
         }
         .font(.callout)

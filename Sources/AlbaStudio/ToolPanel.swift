@@ -55,7 +55,7 @@ struct ToolPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: model.presetSteps) { _, _ in
-                let id = "preset-\(model.settings.presetID ?? "none")"
+                let id = model.presetRow
                 DispatchQueue.main.async { proxy.scrollTo(id) }
             }
             }
@@ -307,7 +307,6 @@ struct PresetPanel: View {
     @State private var naming = false
     @State private var renaming: Preset?
     @State private var name = ""
-    @State private var closed: Set<String> = []
     @State private var hovered: String?
 
     var body: some View {
@@ -332,20 +331,17 @@ struct PresetPanel: View {
         }
         VStack(alignment: .leading, spacing: 2) {
             row(nil)
-            let suggested = model.usesDefaults ? [] : model.previews.suggestions.compactMap { s in model.presets.first { $0.id == s.id }.map { (preset: $0, reason: s.reason) } }
+            let suggested = model.suggestedPresets, closed = model.closedPresets
             if !suggested.isEmpty {
-                header(tr("Gợi ý cho ảnh này", "Suggested for this photo"), Self.suggestions, suggested.count)
-                if !closed.contains(Self.suggestions) { ForEach(suggested, id: \.preset.id) { row($0.preset, reason: $0.reason) } }
+                header(tr("Gợi ý cho ảnh này", "Suggested for this photo"), AppModel.suggestions, suggested.count)
+                if !closed.contains(AppModel.suggestions) { ForEach(suggested, id: \.preset.id) { row($0.preset, reason: $0.reason) } }
             }
             ForEach(model.presetGroups, id: \.0) { g in
                 header(g.0, g.0, g.1.count)
                 if !closed.contains(g.0) { ForEach(g.1) { row($0) } }
             }
         }
-        .help(tr("Dùng phím ↑ ↓ để đổi preset", "Use the ↑ ↓ keys to change presets"))
-        .onChange(of: model.presetSteps) { _, _ in
-            if let g = model.presetGroups.first(where: { $0.1.contains { $0.id == model.settings.presetID } }) { closed.remove(g.0) }
-        }
+        .help(tr("Dùng phím ↑ ↓ để đổi preset. Bấm vào một ảnh trong danh sách thì ↑ ↓ chuyển sang đổi ảnh.", "Use the ↑ ↓ keys to change presets. After a click on a photo in the list, they change photos instead."))
         .alert(tr("Lưu preset mới", "Save New Preset"), isPresented: $naming) {
             TextField(tr("Tên preset", "Preset name"), text: $name)
             Button(tr("Lưu", "Save")) { model.savePreset(named: name) }
@@ -358,11 +354,12 @@ struct PresetPanel: View {
         }
     }
 
-    private static let suggestions = "suggestions"
-
     private func header(_ title: String, _ key: String, _ count: Int) -> some View {
-        let open = !closed.contains(key)
-        return Button { if open { closed.insert(key) } else { closed.remove(key) } } label: {
+        let open = !model.closedPresets.contains(key)
+        return Button {
+            model.arrowsOnPhotos = false
+            if open { model.closedPresets.insert(key) } else { model.closedPresets.remove(key) }
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(open ? 90 : 0))
                 Text(title)
@@ -389,7 +386,10 @@ struct PresetPanel: View {
 
     private func row(_ p: Preset?, reason: String? = nil) -> some View {
         let on = model.settings.presetID == p?.id
-        return Button { model.choosePreset(on ? nil : p?.id) } label: {
+        return Button {
+            model.arrowsOnPhotos = false
+            model.choosePreset(on ? nil : p?.id, suggested: reason != nil)
+        } label: {
             HStack {
                 PresetPicture(id: p?.id ?? PresetPreviews.none, icon: p == nil ? "circle.slash" : p?.lutFile != nil ? "cube" : "camera.filters")
                 VStack(alignment: .leading, spacing: 2) {
@@ -407,7 +407,7 @@ struct PresetPanel: View {
         .overlay(alignment: .trailing) { if let p { star(p) } }
         .onHover { inside in if inside { hovered = p?.id } else if hovered == p?.id { hovered = nil } }
         .help(on && p != nil ? tr("Bấm lần nữa để bỏ preset", "Click again to remove the preset") : p?.name ?? "")
-        .id((reason == nil ? "preset-" : "suggested-") + (p?.id ?? "none"))
+        .id(AppModel.presetRow(p?.id, suggested: reason != nil))
         .contextMenu {
             if let p { Button(model.favorites.contains(p.id) ? tr("Bỏ khỏi yêu thích", "Remove from Favorites") : tr("Thêm vào yêu thích", "Add to Favorites")) { model.toggleFavorite(p.id) } }
             if let p, !p.builtIn {

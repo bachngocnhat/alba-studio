@@ -67,8 +67,10 @@ USB tethering has been tried with a real camera. The first RAW from a Sony model
 | ⇧⌘C / ⇧⌘V | Copy / paste edits |
 | ⇧⌘G | Collage of the 2 to 4 selected photos |
 | ⇧⌘M | Match the selected photos to the one you are viewing |
-| ← / → or ⌘← / ⌘→ | Previous / next photo |
-| ↑ / ↓ | Previous / next preset, in the Preset panel |
+| ← ↑ ↓ → (or ⌘← / ⌘→) | Go to the photo that lies that way in the list or grid |
+| ⇧ + arrow key, ⇧-click, ⌘-click, ⌘A | Select several photos |
+| Delete | Remove the selected photos from the session, after asking |
+| ↑ / ↓ in the Preset panel | Previous / next preset; after a click on a photo in the list, previous / next photo |
 
 ## Where files are stored
 

@@ -84,7 +84,7 @@ final class AppModel {
     var selection: Set<UUID> = []
     var focus: UUID?
     var editingDefaults = false { didSet { flush(); syncLive(); updateMarks() } }
-    var tool: Tool = .camera { didSet { if tool != .light { stopPicking(); stopChoosing(); stopBrushing() }; if tool != .effects { stopSpotting() }; previews.update(self) } }
+    var tool: Tool = .camera { didSet { if tool != .light { stopPicking(); stopChoosing(); stopBrushing() }; if tool != .effects { stopSpotting() }; if tool == .preset { arrowsOnPhotos = false }; previews.update(self) } }
     let previews = PresetPreviews()
     /// Subjects are being chosen by clicking the photo.
     var choosing = false { didSet { if choosing != oldValue { updateMarks(); draw(fast: false) } } }
@@ -96,6 +96,12 @@ final class AppModel {
     var spotting = false { didSet { updateMarks() } }
     var spotSize = 50.0 { didSet { updateMarks() } }
     var grid = false
+    /// With the presets open, ↑ and ↓ belong to what was clicked last: the photos or the presets.
+    @ObservationIgnored var arrowsOnPhotos = true
+    @ObservationIgnored var gridColumns = 1
+    /// Photos that are taken out of the session once the user agrees.
+    private(set) var removing: Set<UUID> = []
+    var removeWarning = false
     var showOriginal = false {
         didSet {
             canvas.compare = showOriginal ? .off : compare
@@ -123,6 +129,9 @@ final class AppModel {
     @ObservationIgnored private var zoomedUnseen = false
     @ObservationIgnored private var zoomTask: Task<Void, Never>?
     private(set) var presetSteps = 0
+    var closedPresets: Set<String> = []
+    /// A suggested preset is in the list twice. Tells which of the two rows was used last.
+    @ObservationIgnored private var onSuggestion = true
     var actualSize: Bool {
         get {
             access(keyPath: \.actualSize)
@@ -288,16 +297,7 @@ final class AppModel {
         }
         camera.start()
         output.start(model: self)
-        engine.onReport = { [weak self] channel, report in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(report, channel) } }
-        }
-        canvas.onPan = { [weak self] in
-            self?.pan(by: $0, stepped: $1)
-        }
-        canvas.onSplit = { [weak self] v, ended in
-            self?.canvas.split = v
-            self?.draw(fast: !ended)
-        }
+        connectCanvas()
         holdKey.start(modifiers: { [weak self] flags in
             guard let self else { return }
             canvas.modifiersChanged()
@@ -314,39 +314,24 @@ final class AppModel {
             guard !grid, hasFrame, !showExport, !showSession, canvas.takesSpace() else { return false }
             canvas.hand = true
             return true
-        } press: { [weak self] key, onSlider, shift, again in
-            guard let self, !showExport, !showSession else { return false }
-            if let shortcut = Shortcut(key, shift: shift) {
-                if !again { open(shortcut) }
-                return true
-            }
-            guard !shift else { return false }
-            switch key {
-            case 53:
-                guard picking || spotting || choosing || brushing else { return false }
-                stopPicking()
-                stopChoosing()
-                stopBrushing()
-                stopSpotting()
-            case 0:
-                guard !session.photos.isEmpty else { return false }
-                selectAll()
-            case 33, 30:
-                if brushing {
-                    brush.size = min(max(brush.size + (key == 30 ? 5 : -5), 0), 100)
-                    return true
-                }
-                guard spotting else { return false }
-                spotSize = min(max(spotSize + (key == 30 ? 5 : -5), 0), 100)
-            case 126, 125:
-                guard tool == .preset else { return false }
-                stepPreset(key == 125 ? 1 : -1)
-            case 123, 124:
-                guard !onSlider, !session.photos.isEmpty else { return false }
-                step(key == 124 ? 1 : -1)
-            default: return false
-            }
-            return true
+        } press: { [weak self] key, onSlider, shift, again in self?.press(key, onSlider: onSlider, shift: shift, again: again) ?? false }
+        pipeline.warmUp(library)
+        reloadSavedSessions()
+        session.photos.forEach { refreshThumbnail($0.id) }
+        session.photos.filter { $0.analysis?.needsUpdate != false }.forEach { inspect($0.id) }
+        refresh()
+    }
+
+    func connectCanvas() {
+        engine.onReport = { [weak self] channel, report in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(report, channel) } }
+        }
+        canvas.onPan = { [weak self] in
+            self?.pan(by: $0, stepped: $1)
+        }
+        canvas.onSplit = { [weak self] v, ended in
+            self?.canvas.split = v
+            self?.draw(fast: !ended)
         }
         canvas.onPick = { [weak self] p in
             guard let self else { return }
@@ -359,11 +344,53 @@ final class AppModel {
         canvas.onSmartZoom = { [weak self] in self?.actualSize.toggle() }
         canvas.onResize = { [weak self] in self?.resized() }
         canvas.onAttach = { [weak self] in self?.draw(fast: false) }
-        pipeline.warmUp(library)
-        reloadSavedSessions()
-        session.photos.forEach { refreshThumbnail($0.id) }
-        session.photos.filter { $0.analysis?.needsUpdate != false }.forEach { inspect($0.id) }
-        refresh()
+    }
+
+    /// A key pressed in the main window, outside of text fields. Returns whether it did something.
+    func press(_ key: UInt16, onSlider: Bool = false, shift: Bool = false, again: Bool = false) -> Bool {
+        guard !showExport, !showSession else { return false }
+        if let shortcut = Shortcut(key, shift: shift) {
+            if !again { open(shortcut) }
+            return true
+        }
+        if shift {
+            guard (123...126).contains(key), !onSlider, photo != nil else { return false }
+            movePhoto(key, extend: true)
+            return true
+        }
+        switch key {
+        case 53:
+            guard picking || spotting || choosing || brushing else { return false }
+            stopPicking()
+            stopChoosing()
+            stopBrushing()
+            stopSpotting()
+        case 0:
+            guard !session.photos.isEmpty else { return false }
+            selectAll()
+        case 33, 30:
+            if brushing {
+                brush.size = min(max(brush.size + (key == 30 ? 5 : -5), 0), 100)
+                return true
+            }
+            guard spotting else { return false }
+            spotSize = min(max(spotSize + (key == 30 ? 5 : -5), 0), 100)
+        case 126, 125:
+            if tool == .preset && (!arrowsOnPhotos || photo == nil) {
+                stepPreset(key == 125 ? 1 : -1)
+                return true
+            }
+            guard !onSlider, photo != nil else { return false }
+            movePhoto(key)
+        case 123, 124:
+            guard !onSlider, photo != nil else { return false }
+            movePhoto(key)
+        case 51, 117:
+            guard photo != nil, !picking, !spotting, !choosing, !brushing else { return false }
+            if !again { askToRemove() }
+        default: return false
+        }
+        return true
     }
 
     var photo: Photo? { focus.flatMap(index).map { session.photos[$0] } }
@@ -524,6 +551,7 @@ final class AppModel {
         updateMarks()
         var f = frame(p, fast: fast)
         f.sameLook = sameLook
+        f.recount = !sameLook
         engine.submit(f, to: .main, mirror: output.follows(p.id, latest: session.photos.last?.id))
     }
 
@@ -793,6 +821,7 @@ final class AppModel {
 
     func select(_ id: UUID, command: Bool = false, shift: Bool = false) {
         flush()
+        if shift && selection.count <= 1 { anchor = focus }
         if shift, let a = anchor.flatMap(index), let b = index(id) {
             selection = Set(session.photos[min(a, b)...max(a, b)].map(\.id))
         } else if command {
@@ -812,6 +841,18 @@ final class AppModel {
         refresh()
     }
 
+    /// A click in the list of photos. The arrow keys follow it there.
+    func click(_ id: UUID, command: Bool = false, shift: Bool = false) {
+        arrowsOnPhotos = true
+        canvas.window?.makeFirstResponder(nil)
+        select(id, command: command, shift: shift)
+    }
+
+    static let suggestions = "suggestions"
+    var suggestedPresets: [(preset: Preset, reason: String)] {
+        usesDefaults ? [] : previews.suggestions.compactMap { s in presets.first { $0.id == s.id }.map { ($0, s.reason) } }
+    }
+
     var presetGroups: [(String, [Preset])] {
         var out: [(String, [Preset])] = []
         let pinned = presets.filter { favorites.contains($0.id) }
@@ -829,18 +870,29 @@ final class AppModel {
         } catch { say(error.localizedDescription) }
     }
 
-    func choosePreset(_ id: String?) { edit("preset") { $0.presetID = id; $0.presetAmount = 1 } }
+    func choosePreset(_ id: String?, suggested: Bool = false) {
+        onSuggestion = suggested
+        edit("preset") { $0.presetID = id; $0.presetAmount = 1 }
+    }
 
     func chooseLevel(_ path: WritableKeyPath<EditSettings, Double>, _ level: Double) { edit("\(path) level \(Date())") { $0[keyPath: path] = $0[keyPath: path] == level ? 0 : level } }
     func chooseSkin(_ level: Double) { chooseLevel(\.skin, level) }
 
     func stepPreset(_ delta: Int) {
-        let ids: [String?] = [nil] + presetGroups.flatMap(\.1).map(\.id)
-        let i = (ids.firstIndex(of: settings.presetID) ?? 0) + delta
-        guard ids.indices.contains(i) else { return }
-        choosePreset(ids[i])
+        // The rows as they are listed, so the step always goes to the neighbor on screen.
+        var rows: [(id: String?, suggested: Bool)] = [(nil, false)]
+        if !closedPresets.contains(Self.suggestions) { rows += suggestedPresets.map { ($0.preset.id, true) } }
+        rows += presetGroups.flatMap(\.1).map { ($0.id, false) }
+        let now = settings.presetID
+        let i = (rows.firstIndex { $0.id == now && $0.suggested == onSuggestion } ?? rows.firstIndex { $0.id == now } ?? 0) + delta
+        guard rows.indices.contains(i) else { return }
+        choosePreset(rows[i].id, suggested: rows[i].suggested)
+        if !rows[i].suggested, let g = presetGroups.first(where: { $0.1.contains { $0.id == rows[i].id } }) { closedPresets.remove(g.0) }
         presetSteps += 1
     }
+
+    var presetRow: String { Self.presetRow(settings.presetID, suggested: onSuggestion) }
+    static func presetRow(_ id: String?, suggested: Bool) -> String { (suggested ? "suggested-" : "preset-") + (id ?? "none") }
 
     private var fullCanvas: CGSize? {
         guard let p = photo, p.info.width > 0, p.info.height > 0 else { return nil }
@@ -890,17 +942,21 @@ final class AppModel {
         guard hasFrame, !grid, let full = fullCanvas, let fit = fitScale else { return }
         let z = actualSize ? zoomScale : fit, seen = canvas.place
         show((z, ZoomLayout.limited(CGPoint(x: viewCenter.x - move.width / (full.width * z), y: viewCenter.y - move.height / (full.height * z)))))
-        if stepped && seen.width > 1 {
-            carry(from: seen, to: ZoomLayout.rect(full, canvas.viewPixels, z, viewCenter), pace: 0.04)
+        // A hand moves the photo in step with the screen. Up close it is drawn again each time, so new parts arrive sharp.
+        let detailed = min(z, 1) * CGFloat(max(photo?.info.width ?? 0, photo?.info.height ?? 0)) * 0.98 > previewSize
+        if seen.width > 1 && (stepped || (!detailed && onScreen)) {
+            carry(from: seen, to: ZoomLayout.rect(full, canvas.viewPixels, z, viewCenter), pace: stepped ? 0.04 : 0.008)
         } else {
             draw(fast: true, sameLook: true)
             restSoon()
         }
     }
 
+    /// The screen does not call for new frames while the window is covered.
+    private var onScreen: Bool { canvas.window?.occlusionState.contains(.visible) == true }
+
     private func carry(from: CGRect, to: CGRect, pace: Double) {
-        // The screen does not call for new frames while the window is covered.
-        if canvas.window?.occlusionState.contains(.visible) == true { engine.glide(from: from, to: to, pace: pace) } else { engine.stopGlide() }
+        if onScreen { engine.glide(from: from, to: to, pace: pace) } else { engine.stopGlide() }
         restSoon()
     }
 
@@ -919,7 +975,6 @@ final class AppModel {
     private func restSoon() {
         zoomTask?.cancel()
         let moving = engine.gliding
-        if !moving { engine.stopGlide() }
         zoomTask = Task {
             // The end of a movement calls this again. If it never comes, the photo is put in place anyway.
             try? await Task.sleep(nanoseconds: moving ? 1_000_000_000 : 130_000_000)
@@ -936,6 +991,25 @@ final class AppModel {
         guard let i = focus.flatMap(index), session.photos.indices.contains(i + delta) else { return }
         lastStep = delta
         select(session.photos[i + delta].id)
+    }
+
+    /// Goes to the photo that lies in the direction of the arrow key, as the photos are shown.
+    func movePhoto(_ key: UInt16, extend: Bool = false) {
+        guard let i = focus.flatMap(index) else { return }
+        let last = session.photos.count - 1, onward = key == 124 || key == 125
+        var next: Int
+        if grid {
+            let row = key == 125 || key == 126 ? max(gridColumns, 1) : 1
+            next = i + (onward ? row : -row)
+            // A short last row is still reached from above.
+            if key == 125 && next > last && i / row < last / row { next = last }
+        } else {
+            // The lists at the side have the newest photo on top.
+            next = i + (onward == (filmstrip == .left || filmstrip == .right) ? -1 : 1)
+        }
+        guard next != i, session.photos.indices.contains(next) else { return }
+        lastStep = next > i ? 1 : -1
+        select(session.photos[next].id, shift: extend)
     }
 
     func selectAll() { selection = Set(session.photos.map(\.id)) }
@@ -1135,11 +1209,20 @@ final class AppModel {
         say(tr("Ảnh mới sẽ tự dùng chỉnh sửa này", "New photos will use these edits"))
     }
 
-    func removeSelected() {
+    func askToRemove() {
+        removing = Set(targets)
+        removeWarning = !removing.isEmpty
+    }
+
+    /// `chosen` keeps to the photos the user agreed to, also when a new shot has arrived since.
+    func removeSelected(_ chosen: Set<UUID>? = nil) {
         flush()
-        let ids = Set(targets)
-        let next = focus.flatMap(index).flatMap { i in session.photos[(i + 1)...].first { !ids.contains($0.id) }?.id }
-        session.remove(Set(ids))
+        let ids = (chosen ?? Set(targets)).filter { index($0) != nil }
+        guard !ids.isEmpty else { return }
+        let next = focus.flatMap(index).flatMap { i in
+            session.photos[i...].first { !ids.contains($0.id) }?.id ?? session.photos[..<i].last { !ids.contains($0.id) }?.id
+        }
+        session.remove(ids)
         ids.forEach { thumbnails.remove($0) }
         focus = next ?? session.photos.last?.id
         selection = focus.map { [$0] } ?? []
@@ -1193,7 +1276,11 @@ final class AppModel {
             do {
                 try presetStore.save(new)
                 presets = presetStore.all
-                if photo != nil { choosePreset(new.id); presetSteps += 1 }
+                if photo != nil {
+                    choosePreset(new.id)
+                    closedPresets.remove(new.groupTitle)
+                    presetSteps += 1
+                }
                 say(tr("Đã tạo preset từ \(result.1) ảnh mẫu. Bấm chuột phải để đổi tên.", "Preset created from \(result.1) sample photos. Right-click it to rename."))
             } catch { say(error.localizedDescription) }
         }

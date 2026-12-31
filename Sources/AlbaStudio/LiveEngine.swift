@@ -23,6 +23,8 @@ struct LiveFrame {
     var moving: CGRect?
     /// The same look as the frame before, only the place in the view is different.
     var sameLook = false
+    /// The colors changed since the last histogram.
+    var recount = true
     var born = CACurrentMediaTime()
 }
 
@@ -71,6 +73,8 @@ final class LiveEngine {
     /// The last sharp picture on screen and where the photo was in it.
     private var sharpView: (look: Int, texture: MTLTexture, rect: CGRect)?
     private var histogramTime = Date.distantPast
+    /// A new look was only shown moving so far, so its histogram is still to come.
+    private var recountDue = false
     private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     var onReport: ((LiveChannel, LiveReport) -> Void)?
 
@@ -106,7 +110,9 @@ final class LiveEngine {
     }
 
     func submit(_ frame: LiveFrame, to channel: LiveChannel, mirror: Bool = false) {
+        var frame = frame
         lock.lock()
+        if pending[channel]?.recount == true { frame.recount = true }
         pending[channel] = frame
         if channel == .main {
             mirrored = mirror
@@ -131,6 +137,8 @@ final class LiveEngine {
             glide?.pace = pace
             return
         }
+        // The clock is still on shortly after a movement, and its next beat takes the first step.
+        if clock.running { return }
         clock.running = true
         // The first step is drawn at once, the others follow the screen.
         stepDue = true
@@ -142,7 +150,7 @@ final class LiveEngine {
 
     @MainActor func follow(_ view: NSView) { clock.follow(view) }
 
-    private func nextStep() {
+    func nextStep() {
         lock.lock()
         let start = glide != nil && !running
         stepDue = glide != nil
@@ -211,6 +219,7 @@ final class LiveEngine {
             glideTime = time
             stepDue = false
             arrived = g.done
+            if next?.recount == true { recountDue = true }
             glide = arrived ? nil : g
             next = next ?? last[.main]
             next?.moving = g.now
@@ -242,6 +251,7 @@ final class LiveEngine {
         let moving = channel == .main ? frame.moving : nil
         if channel == .main && moving == nil { stills.removeAll { $0.look != look } }
         let developed = moving == nil ? develop(base, frame.request, fast: frame.fast) : base
+        if channel == .main && frame.recount && moving == nil { recountDue = true }
         for target in targets {
             lock.lock()
             let layer = layers[target], inset = insets[target] ?? 0
@@ -254,7 +264,9 @@ final class LiveEngine {
             }
             let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
             var report = LiveReport(photo: frame.photo)
-            var image = moving.map { glided(frame, base, $0, size, look, &report) } ?? compose(frame, base, developed, size, inset, target, &report)
+            // A photo at rest that needs no more detail than the base is the finished picture too. The next movement starts with it ready.
+            let resting = target == .main && moving == nil ? restingPlace(frame, base, size) : nil
+            var image = (moving ?? resting).map { glided(frame, base, $0, size, look, &report) } ?? compose(frame, base, developed, size, inset, target, &report)
             // Until the full detail is ready, what was already sharp stays sharp.
             if target == .main, moving != nil || (frame.actualSize && !report.sharp), let sharp = sharpPart(frame, report.imageRect, size, look) { image = sharp.composited(over: image) }
             let whole = CGRect(origin: .zero, size: size)
@@ -280,9 +292,10 @@ final class LiveEngine {
             }
             #endif
             drawable.present()
-            if target == .main && moving == nil && (!frame.fast || Date().timeIntervalSince(histogramTime) > 0.12) {
+            if target == .main && moving == nil && recountDue && (!frame.fast || Date().timeIntervalSince(histogramTime) > 0.12) {
                 report.histogram = renderer.histogram(frame.original ? base : developed)
                 histogramTime = Date()
+                recountDue = frame.fast
             }
             onReport?(target, report)
         }
@@ -404,6 +417,14 @@ final class LiveEngine {
         let image = texture(picture, picture.extent.integral) ?? picture
         stills.append((look, base, before, image))
         return image
+    }
+
+    private func restingPlace(_ frame: LiveFrame, _ base: CIImage, _ size: CGSize) -> CGRect? {
+        guard frame.actualSize, !frame.fast, !frame.original, frame.compare == .off, let full = fullImage(frame.url)?.extent.size,
+              base.extent.width >= full.width * min(frame.zoom, 1) * 0.98 else { return nil }
+        let g = frame.request.geometry(for: full)
+        let canvas = renderer.placement(CGSize(width: g.size.width.rounded(.down), height: g.size.height.rounded(.down)), frame.request).canvas
+        return ZoomLayout.rect(canvas, size, frame.zoom, frame.center)
     }
 
     private func glided(_ frame: LiveFrame, _ base: CIImage, _ rect: CGRect, _ size: CGSize, _ look: Int, _ report: inout LiveReport) -> CIImage {
@@ -771,9 +792,12 @@ final class PhotoCanvas: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        divider.isHidden = compare != .split || imageRect.isEmpty
+        let hidden = compare != .split || imageRect.isEmpty
+        // Asked for on every step of a movement, so nothing is done while there is no divider.
+        if hidden && divider.isHidden { return }
+        divider.isHidden = hidden
         window?.invalidateCursorRects(for: self)
-        guard !divider.isHidden else { return }
+        guard !hidden else { return }
         let v = CompareLayout.visible(imageRect, in: metal.drawableSize)
         guard !v.isNull else { return }
         let x = dividerX, y = v.midY / scale

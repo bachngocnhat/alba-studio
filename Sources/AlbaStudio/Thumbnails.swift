@@ -72,7 +72,7 @@ private struct ThumbFace: View, Equatable {
         .contentShape(Rectangle())
         .onTapGesture {
             let f = NSEvent.modifierFlags
-            model.select(id, command: f.contains(.command), shift: f.contains(.shift))
+            model.click(id, command: f.contains(.command), shift: f.contains(.shift))
         }
         .contextMenu {
             Button(tr("Chép chỉnh sửa", "Copy Edits")) { model.select(id); model.copyEdits() }
@@ -83,7 +83,7 @@ private struct ThumbFace: View, Equatable {
             }
             Divider()
             Button(tr("Hiện file gốc trong Finder", "Show Original File in Finder")) { model.index(id).map { NSWorkspace.shared.activateFileViewerSelecting([model.session.photos[$0].url]) } }
-            Button(tr("Bỏ khỏi phiên", "Remove from Session")) { pick(); model.removeSelected() }
+            Button(tr("Bỏ khỏi phiên…", "Remove from Session…"), role: .destructive) { pick(); model.askToRemove() }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)

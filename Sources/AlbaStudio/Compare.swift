@@ -65,7 +65,7 @@ final class HoldKey {
                e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(e.window?.firstResponder is NSTextView) {
                 return MainActor.assumeIsolated { press(0, false, false, e.isARepeat) } ? nil : e
             }
-            if e.type == .keyDown, ((123...126).contains(e.keyCode) || [53, 33, 30].contains(e.keyCode) || Shortcut(e.keyCode, shift: e.modifierFlags.contains(.shift)) != nil) {
+            if e.type == .keyDown, ((123...126).contains(e.keyCode) || [53, 33, 30, 51, 117].contains(e.keyCode) || Shortcut(e.keyCode, shift: e.modifierFlags.contains(.shift)) != nil) {
                 let first = e.window?.firstResponder
                 guard e.modifierFlags.isDisjoint(with: [.command, .control, .option]), e.window?.canBecomeMain == true, e.window?.attachedSheet == nil, !(first is NSTextView) else { return e }
                 return MainActor.assumeIsolated { press(e.keyCode, first is NSSlider, e.modifierFlags.contains(.shift), e.isARepeat) } ? nil : e
